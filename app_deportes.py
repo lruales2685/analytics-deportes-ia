@@ -220,7 +220,7 @@ with tab_nba:
         col_activa = mapa_cols[mercado_sel]
 
         # 1. TARJETA DE ENCABEZADO (Foto oficial + Equipo + Línea)
-        c_foto, c_datos = st.columns()
+        c_foto, c_datos = st.columns(2)
         with c_foto:
             st.image(url_foto, width=115)
         with c_datos:

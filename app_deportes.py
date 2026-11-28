@@ -224,8 +224,8 @@ with tab_nba:
 
             # 4. GRÁFICO DE BARRAS VERDE / ROJO CON LÍNEA HORIZONTAL (Estilo Props.Cash)
             colores = ['#00E676' if val > linea_eval else '#FF5252' for val in df_plot[col_activa]]
-            etiquetas_x = [f"{row['GAME_DATE'][:6]}<br>{row['MATCHUP'].split()[1]}{row['MATCHUP'].split()[2]}" for _, row in df_plot.iterrows()]
-
+            etiquetas_x = [f"{str(row['GAME_DATE'])[:6]}<br>{' '.join(str(row['MATCHUP']).split()[-2:])}" for _, row in df_plot.iterrows()]
+            
             fig = go.Figure()
             fig.add_trace(go.Bar(
                 x=etiquetas_x,

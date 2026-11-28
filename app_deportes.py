@@ -177,20 +177,22 @@ with tab_nba:
                         stats = ev.get("stats", [])
                         info_ev = eventos_dict.get(eid, {})
                         if len(stats) >= 14:
-                            triples = int(str(stats).split('-')) if '-' in str(stats) else 0
-                            fga = int(str(stats).split('-')) if '-' in str(stats) else 0
+                            # Orden estándar ESPN: 0:MIN, 1:FG, 3:3PT, 7:REB, 8:AST, 10:STL, 13:PTS
+                            triples = int(str(stats[3]).split('-')[0]) if '-' in str(stats[3]) else 0
+                            fga = int(str(stats[1]).split('-')[1]) if '-' in str(stats[1]) else 0
                             filas.append({
                                 "GAME_DATE": info_ev.get("gameDate", "")[:10],
                                 "MATCHUP": f"{info_ev.get('atVs', 'vs')} {info_ev.get('opponent', {}).get('abbreviation', '')}",
                                 "WL": info_ev.get("gameResult", ""),
-                                "MIN": int(float(stats)) if str(stats).replace('.', '').isdigit() else 0,
-                                "PTS": int(float(stats)),
-                                "REB": int(float(stats)),
-                                "AST": int(float(stats)),
+                                "MIN": int(float(stats[0])) if str(stats[0]).replace('.', '').isdigit() else 0,
+                                "PTS": int(float(stats[13])),
+                                "REB": int(float(stats[7])),
+                                "AST": int(float(stats[8])),
                                 "FG3M": triples,
-                                "STL": int(float(stats)),
+                                "STL": int(float(stats[10])),
                                 "FGA": fga
                             })
+
             return pd.DataFrame(filas), "NBA", "", url_foto_espn
 
     with st.spinner(f"Cargando perfil gráfico de {seleccionado}..."):

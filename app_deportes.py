@@ -676,12 +676,8 @@ with tab_vivo:
                                 continue
 
                             if pid not in historiales_cache:
-                                try:
-                                    log = playergamelog.PlayerGameLog(player_id=pid, timeout=15)
-                                    historiales_cache[pid] = log.get_data_frames()[0]
-                                    time.sleep(0.6)
-                                except Exception:
-                                    historiales_cache[pid] = pd.DataFrame()
+                                df_jug_hist, _, _, _ = obtener_datos_completos_nba(pid, jug)
+                                historiales_cache[pid] = df_jug_hist
 
                             df_hist = historiales_cache[pid]
                             if df_hist.empty:

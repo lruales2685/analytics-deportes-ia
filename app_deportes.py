@@ -52,6 +52,31 @@ def obtener_props_nba_evento(event_id, api_key):
     resp.raise_for_status()
     return resp.json(), resp.headers.get("x-requests-remaining", "?")
 
+@st.cache_data(ttl=1800)
+def buscar_linea_real_jugador(nombre_jugador, mercado_codigo):
+    import unicodedata
+    api_key = st.secrets.get("ODDS_API_KEY", "")
+    if not api_key or not mercado_codigo:
+        return None, None
+        
+    def norm(t):
+        return ''.join(c for c in unicodedata.normalize('NFD', str(t)) if unicodedata.category(c) != 'Mn').lower().strip()
+        
+    nombre_objetivo = norm(nombre_jugador)
+    try:
+        eventos, _ = obtener_cuotas_vivo("basketball_nba", api_key)
+        for ev in eventos:
+            datos_p, _ = obtener_props_nba_evento(ev["id"], api_key)
+            for bm in datos_p.get("bookmakers", []):
+                for m in bm.get("markets", []):
+                    if m["key"] == mercado_codigo:
+                        for out in m.get("outcomes", []):
+                            if out.get("name") == "Over" and norm(out.get("description", "")) == nombre_objetivo:
+                                return float(out.get("point")), float(out.get("price"))
+    except Exception:
+        pass
+    return None, None
+
 st.title("📊 Plataforma Deportiva con IA")
 
 tab_nba, tab_futbol, tab_tenis, tab_vivo = st.tabs([
@@ -70,16 +95,33 @@ with tab_nba:
     nombres = sorted([j['full_name'] for j in todos_jugadores])
     idx_def = nombres.index("Herbert Jones") if "Herbert Jones" in nombres else nombres.index("Stephen Curry")
 
+    mapa_odds_mkt = {
+        "Puntos (PTS)": "player_points",
+        "Asistencias (AST)": "player_assists",
+        "Rebotes (REB)": "player_rebounds",
+        "Triples (3PM)": "player_threes",
+        "PRA (P+R+A)": "player_points_rebounds_assists",
+        "P+R (PTS+REB)": "player_points_rebounds",
+        "Robos (STL)": "player_steals"
+    }
+
     col_sel1, col_sel2, col_sel3 = st.columns([2, 1, 1])
     with col_sel1:
         seleccionado = st.selectbox("Jugador NBA:", nombres, index=idx_def)
     with col_sel2:
-        mercado_sel = st.selectbox("Estadística / Mercado:", [
-            "Puntos (PTS)", "Asistencias (AST)", "Rebotes (REB)", 
-            "Triples (3PM)", "PRA (P+R+A)", "P+R (PTS+REB)", "Robos (STL)"
-        ])
+        mercado_sel = st.selectbox("Estadística / Mercado:", list(mapa_odds_mkt.keys()))
+    
+    linea_casa, cuota_casa = buscar_linea_real_jugador(seleccionado, mapa_odds_mkt[mercado_sel])
+    valor_inicial = linea_casa if linea_casa is not None else (1.5 if "Asistencias" in mercado_sel or "Triples" in mercado_sel else 14.5)
+
     with col_sel3:
-        linea_eval = st.number_input("Línea a evaluar:", min_value=0.5, value=1.5 if "Asistencias" in mercado_sel else 14.5, step=0.5)
+        linea_eval = st.number_input(
+            "Línea a evaluar (En vivo):" if linea_casa else "Línea a evaluar (Manual):",
+            min_value=0.5,
+            value=float(valor_inicial),
+            step=0.5,
+            key=f"linea_{seleccionado}_{mercado_sel}"
+        )
 
     # Descargamos información e historial del jugador con caché
     info_jugador = [j for j in todos_jugadores if j['full_name'] == seleccionado][0]

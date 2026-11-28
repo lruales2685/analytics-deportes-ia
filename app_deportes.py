@@ -138,15 +138,15 @@ with tab_nba:
             'Origin': 'https://nba.com',
             'Connection': 'keep-alive'
         }
+        url_foto_nba = f"https://nba.com{player_id}.png"
         try:
-            log = playergamelog.PlayerGameLog(player_id=player_id, headers=cabeceras_nba, timeout=12)
-            df = log.get_data_frames()[0]
-            info = commonplayerinfo.CommonPlayerInfo(player_id=player_id, headers=cabeceras_nba, timeout=10).get_data_frames()[0]
-            equipo = f"{info['TEAM_CITY'].iloc[0]} {info['TEAM_NAME'].iloc[0]}"
-            pos = info['POSITION'].iloc[0]
-            return df, equipo, pos
+            log = playergamelog.PlayerGameLog(player_id=player_id, headers=cabeceras_nba, timeout=10)
+            df = log.get_data_frames()
+            info = commonplayerinfo.CommonPlayerInfo(player_id=player_id, headers=cabeceras_nba, timeout=8).get_data_frames()
+            equipo = f"{info['TEAM_CITY'].iloc} {info['TEAM_NAME'].iloc}"
+            pos = info['POSITION'].iloc
+            return df, equipo, pos, url_foto_nba
         except Exception:
-            # Respaldo automático con ESPN API si ://nba.com bloquea la IP de la nube
             import requests
             dom_espn = "site.web.api." + "espn.com"
             ruta_busq = "/apis/common/v3/search"
@@ -161,11 +161,13 @@ with tab_nba:
                     espn_id = item.get("id")
                     break
             if not espn_id:
-                return pd.DataFrame(), "NBA", ""
+                return pd.DataFrame(), "NBA", "", url_foto_nba
                 
+            dom_img = "a." + "espncdn.com"
+            url_foto_espn = f"https://{dom_img}/i/headshots/nba/players/full/{espn_id}.png"
             ruta_gl = f"/apis/common/v3/sports/basketball/nba/athletes/{espn_id}/gamelog"
             gl = requests.get(f"https://{dom_espn}{ruta_gl}", timeout=10).json()
-           
+            
             eventos_dict = gl.get("events", {})
             filas = []
             for st_type in gl.get("seasonTypes", []):
@@ -175,25 +177,25 @@ with tab_nba:
                         stats = ev.get("stats", [])
                         info_ev = eventos_dict.get(eid, {})
                         if len(stats) >= 14:
-                            # Orden estándar ESPN: MIN, FG, FG%, 3PT, 3P%, FT, FT%, REB, AST, BLK, STL, PF, TO, PTS
-                            triples = int(str(stats[3]).split('-')[0]) if '-' in str(stats[3]) else 0
-                            fga = int(str(stats[1]).split('-')[1]) if '-' in str(stats[1]) else 0
+                            triples = int(str(stats).split('-')) if '-' in str(stats) else 0
+                            fga = int(str(stats).split('-')) if '-' in str(stats) else 0
                             filas.append({
                                 "GAME_DATE": info_ev.get("gameDate", "")[:10],
                                 "MATCHUP": f"{info_ev.get('atVs', 'vs')} {info_ev.get('opponent', {}).get('abbreviation', '')}",
                                 "WL": info_ev.get("gameResult", ""),
-                                "MIN": int(float(stats[0])) if str(stats[0]).replace('.', '').isdigit() else 0,
-                                "PTS": int(float(stats[13])),
-                                "REB": int(float(stats[7])),
-                                "AST": int(float(stats[8])),
+                                "MIN": int(float(stats)) if str(stats).replace('.', '').isdigit() else 0,
+                                "PTS": int(float(stats)),
+                                "REB": int(float(stats)),
+                                "AST": int(float(stats)),
                                 "FG3M": triples,
-                                "STL": int(float(stats[10])),
+                                "STL": int(float(stats)),
                                 "FGA": fga
                             })
-            return pd.DataFrame(filas), "NBA", ""
+            return pd.DataFrame(filas), "NBA", "", url_foto_espn
 
     with st.spinner(f"Cargando perfil gráfico de {seleccionado}..."):
-        df_nba, equipo_jug, pos_jug = obtener_datos_completos_nba(pid, seleccionado)
+        df_nba, equipo_jug, pos_jug, url_foto = obtener_datos_completos_nba(pid, seleccionado)
+
 
     if df_nba.empty:
         st.warning("Este jugador aún no registra partidos en la temporada 2026-27.")
@@ -216,13 +218,12 @@ with tab_nba:
         col_activa = mapa_cols[mercado_sel]
 
         # 1. TARJETA DE ENCABEZADO (Foto oficial + Equipo + Línea)
-        c_foto, c_datos = st.columns([1, 4])
+        c_foto, c_datos = st.columns()
         with c_foto:
-            url_foto = f"https://nba.com{pid}.png"
-            st.image(url_foto, width=110)
+            st.image(url_foto, width=115)
         with c_datos:
-            st.markdown(f"### **{seleccionado}**")
-            st.caption(f"{pos_jug} • **{equipo_jug}** | Línea evaluada: **Over {linea_eval} {mercado_sel}**")
+         st.markdown(f"### **{seleccionado}**")
+         st.caption(f"{pos_jug} • **{equipo_jug}** | Línea evaluada: **Over {linea_eval} {mercado_sel}**")
 
         # 2. FILTROS INTERACTIVOS DEL GRÁFICO (Como la barra inferior de la imagen)
         st.markdown("##### 🎛️ Filtros del Gráfico")

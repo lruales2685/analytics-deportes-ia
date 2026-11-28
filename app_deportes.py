@@ -9,6 +9,21 @@ import os
 clave_gemini = st.secrets.get("GEMINI_API_KEY", os.environ.get("GEMINI_API_KEY", ""))
 cliente_ia = genai.Client(api_key=clave_gemini)
 
+# --- BLOQUEO DE ACCESO PRIVADO ---
+if "acceso_autorizado" not in st.session_state:
+    st.session_state["acceso_autorizado"] = False
+
+if not st.session_state["acceso_autorizado"]:
+    st.title("🔒 Acceso Privado - Analytics IA")
+    clave_ingresada = st.text_input("Ingresa tu contraseña de acceso:", type="password")
+    if st.button("Entrar", type="primary"):
+        clave_correcta = st.secrets.get("APP_PASSWORD", "1234")
+        if clave_ingresada == clave_correcta:
+            st.session_state["acceso_autorizado"] = True
+            st.rerun()
+        else:
+            st.error("❌ Contraseña incorrecta.")
+    st.stop()
 
 # Función blindada contra errores 503 de saturación
 def consultar_ia_segura(prompt):

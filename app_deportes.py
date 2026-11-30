@@ -207,7 +207,7 @@ with tab_nba:
 
     # Descargamos datos del jugador aquí para calcular de inmediato su cuota justa histórica
     info_jugador = [j for j in todos_jugadores if j['full_name'] == seleccionado]
-    pid = info_jugador['id']
+    pid = info_jugador[0]['id']
 
     with st.spinner(f"Cargando perfil gráfico de {seleccionado}..."):
         df_nba, equipo_jug, pos_jug, url_foto = obtener_datos_completos_nba(pid, seleccionado)

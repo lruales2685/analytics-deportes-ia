@@ -282,6 +282,7 @@ with tab_nba:
         with c_datos:
          st.markdown(f"### **{seleccionado}**")
          st.caption(f"{pos_jug} • **{equipo_jug}** | Línea evaluada: **Over {linea_eval} {mercado_sel}**")
+         st.markdown(f"🗓️ **Partido de hoy:** {partido_hoy}")
 
         # 2. FILTROS INTERACTIVOS DEL GRÁFICO (Como la barra inferior de la imagen)
         st.markdown("##### 🎛️ Filtros del Gráfico")

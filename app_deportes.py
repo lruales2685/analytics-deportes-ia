@@ -119,29 +119,6 @@ with tab_nba:
         "P+R (PTS+REB)": "player_points_rebounds",
         "Robos (STL)": "player_steals"
     }
-
-    col_sel1, col_sel2, col_sel3 = st.columns([2, 1, 1])
-    with col_sel1:
-        seleccionado = st.selectbox("Jugador NBA:", nombres, index=idx_def)
-    with col_sel2:
-        mercado_sel = st.selectbox("Estadística / Mercado:", list(mapa_odds_mkt.keys()))
-    
-    linea_casa, cuota_casa = buscar_linea_real_jugador(seleccionado, mapa_odds_mkt[mercado_sel])
-    valor_inicial = linea_casa if linea_casa is not None else (1.5 if "Asistencias" in mercado_sel or "Triples" in mercado_sel else 14.5)
-
-    with col_sel3:
-        linea_eval = st.number_input(
-            "Línea a evaluar (En vivo):" if linea_casa else "Línea a evaluar (Manual):",
-            min_value=0.5,
-            value=float(valor_inicial),
-            step=0.5,
-            key=f"linea_{seleccionado}_{mercado_sel}"
-        )
-
-    # Descargamos información e historial del jugador con caché
-    info_jugador = [j for j in todos_jugadores if j['full_name'] == seleccionado][0]
-    pid = info_jugador['id']
-
     @st.cache_data(ttl=3600)
     def obtener_datos_completos_nba(player_id, nombre_jugador):
         cabeceras_nba = {
@@ -210,6 +187,70 @@ with tab_nba:
 
             return pd.DataFrame(filas), "NBA", "", url_foto_espn
 
+    col_sel1, col_sel2, col_sel3, col_sel4, col_sel5 = st.columns()
+    with col_sel1:
+        seleccionado = st.selectbox("Jugador NBA:", nombres, index=idx_def)
+    with col_sel2:
+        mercado_sel = st.selectbox("Estadística / Mercado:", list(mapa_odds_mkt.keys()))
+    
+    linea_casa, cuota_casa = buscar_linea_real_jugador(seleccionado, mapa_odds_mkt[mercado_sel])
+    valor_inicial = linea_casa if linea_casa is not None else (1.5 if "Asistencias" in mercado_sel or "Triples" in mercado_sel else 14.5)
+
+    with col_sel3:
+        linea_eval = st.number_input(
+            "Línea a evaluar (En vivo):" if linea_casa else "Línea a evaluar (Manual):",
+            min_value=0.5,
+            value=float(valor_inicial),
+            step=0.5,
+            key=f"linea_{seleccionado}_{mercado_sel}"
+        )
+
+    # Descargamos datos del jugador aquí para calcular de inmediato su cuota justa histórica
+    info_jugador = [j for j in todos_jugadores if j['full_name'] == seleccionado]
+    pid = info_jugador['id']
+
+    with st.spinner(f"Cargando perfil gráfico de {seleccionado}..."):
+        df_nba, equipo_jug, pos_jug, url_foto = obtener_datos_completos_nba(pid, seleccionado)
+
+    mapa_cols = {
+        "Puntos (PTS)": "PTS",
+        "Asistencias (AST)": "AST",
+        "Rebotes (REB)": "REB",
+        "Triples (3PM)": "FG3M",
+        "PRA (P+R+A)": "PRA",
+        "P+R (PTS+REB)": "P+R",
+        "Robos (STL)": "STL"
+    }
+    col_activa = mapa_cols[mercado_sel]
+
+    # Calculamos % histórico (L10) y Cuota Justa (Valor Real)
+    cuota_justa = None
+    if not df_nba.empty:
+        df_nba['PRA'] = df_nba['PTS'] + df_nba['REB'] + df_nba['AST']
+        df_nba['P+R'] = df_nba['PTS'] + df_nba['REB']
+        df_nba['Rival'] = df_nba['MATCHUP'].apply(lambda x: x.split()[-1])
+        df_nba['Condicion'] = df_nba['MATCHUP'].apply(lambda x: 'Visitante' if '@' in x else 'Local')
+        
+        porc_l10_calc = (df_nba[col_activa].head(10) > linea_eval).mean() * 100
+        if porc_l10_calc > 0:
+            cuota_justa = round(100 / porc_l10_calc, 2)
+
+    with col_sel4:
+        st.metric(
+            label="Cuota Casa (En vivo)",
+            value=f"{cuota_casa:.2f}" if cuota_casa else "Sin línea",
+            delta=f"Prob. implícita: {100/cuota_casa:.0f}%" if cuota_casa else None
+        )
+
+    with col_sel5:
+        dif_cuota = round(cuota_casa - cuota_justa, 2) if (cuota_casa and cuota_justa) else None
+        st.metric(
+            label="Cuota Justa (L10)",
+            value=f"{cuota_justa:.2f}" if cuota_justa else "-",
+            delta=f"{dif_cuota:+.2f} vs Casa" if dif_cuota is not None else "Base últimos 10 PJ"
+        )
+
+    
     with st.spinner(f"Cargando perfil gráfico de {seleccionado}..."):
         df_nba, equipo_jug, pos_jug, url_foto = obtener_datos_completos_nba(pid, seleccionado)
 

@@ -187,7 +187,7 @@ with tab_nba:
 
             return pd.DataFrame(filas), "NBA", "", url_foto_espn
 
-    col_sel1, col_sel2, col_sel3, col_sel4, col_sel5 = st.columns()
+    col_sel1, col_sel2, col_sel3, col_sel4, col_sel5 = st.columns(5)
     with col_sel1:
         seleccionado = st.selectbox("Jugador NBA:", nombres, index=idx_def)
     with col_sel2:

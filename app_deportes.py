@@ -4,7 +4,7 @@ from nba_api.stats.static import players
 from nba_api.stats.endpoints import playergamelog
 from google import genai
 
-st.set_page_config(page_title="Analytics IA - Deportes", page_icon="🏀", layout="wide")
+st.set_page_config(page_title="LR Sports Analytics", page_icon="logo_lr.png", layout="wide")
 import os
 clave_gemini = st.secrets.get("GEMINI_API_KEY", os.environ.get("GEMINI_API_KEY", ""))
 cliente_ia = genai.Client(api_key=clave_gemini)
@@ -93,7 +93,12 @@ def buscar_linea_real_jugador(nombre_jugador, mercado_codigo):
         pass
     return None, None, "Sin partido listado hoy"
 
-st.title("📊 LR Sports Analytics")
+col_logo, col_titulo = st.columns([1, 5])
+with col_logo:
+    st.image("logo_lr.png", width=130)
+with col_titulo:
+    st.markdown("<h1 style='margin-bottom: 0; color: #D4AF37;'>LR Sports Analytics</h1>", unsafe_allow_html=True)
+    st.caption("Inteligencia Estadística & Modelado Deportivo en Tiempo Real")
 
 tab_nba, tab_futbol, tab_tenis, tab_vivo = st.tabs([
     "🏀 NBA Jugadores & Líneas",

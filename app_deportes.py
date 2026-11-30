@@ -208,7 +208,7 @@ with tab_nba:
         )
 
     info_jugador = [j for j in todos_jugadores if j['full_name'] == seleccionado]
-    pid = info_jugador['id']
+    pid = info_jugador[0]['id']
 
     with st.spinner(f"Cargando perfil gráfico de {seleccionado}..."):
         df_nba, equipo_jug, pos_jug, url_foto = obtener_datos_completos_nba(pid, seleccionado)
@@ -415,7 +415,6 @@ with tab_futbol:
         "🇫🇷 Ligue 1 (Francia)": f"{base_gh}/fr.1.json"
     }
 
-    
     liga_elegida = st.selectbox("Selecciona una Liga:", list(ligas_json.keys()))
     
     @st.cache_data(ttl=3600)

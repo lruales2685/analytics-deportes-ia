@@ -14,7 +14,7 @@ if "acceso_autorizado" not in st.session_state:
     st.session_state["acceso_autorizado"] = False
 
 if not st.session_state["acceso_autorizado"]:
-    st.title("🔒 Acceso Privado - Analytics IA")
+    st.title("🔒 Acceso Privado - LR Sports Analytics")
     clave_ingresada = st.text_input("Ingresa tu contraseña de acceso:", type="password")
     if st.button("Entrar", type="primary"):
         clave_correcta = st.secrets.get("APP_PASSWORD", "1234")
@@ -93,7 +93,7 @@ def buscar_linea_real_jugador(nombre_jugador, mercado_codigo):
         pass
     return None, None, "Sin partido listado hoy"
 
-st.title("📊 Plataforma Deportiva con IA")
+st.title("📊 LR Sports Analytics")
 
 tab_nba, tab_futbol, tab_tenis, tab_vivo = st.tabs([
     "🏀 NBA Jugadores & Líneas",

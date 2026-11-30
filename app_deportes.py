@@ -93,12 +93,12 @@ def buscar_linea_real_jugador(nombre_jugador, mercado_codigo):
         pass
     return None, None, "Sin partido listado hoy"
 
-col_logo, col_titulo = st.columns([1, 5])
+col_logo, col_titulo = st.columns([1, 6], gap="small")
 with col_logo:
-    st.image("logo_lr.png", width=130)
+    st.image("logo_lr.png", width=120)
 with col_titulo:
-    st.markdown("<h1 style='margin-bottom: 0; color: #D4AF37;'>LR Sports Analytics</h1>", unsafe_allow_html=True)
-    st.caption("Inteligencia Estadística & Modelado Deportivo en Tiempo Real")
+    st.markdown("<h1 style='margin-bottom: 0; padding-top: 10px; color: #D4AF37;'>LR Sports Analytics</h1>", unsafe_allow_html=True)
+    st.caption("Inversión inteligente - Gestión Profesional de tu capital")
 
 tab_nba, tab_futbol, tab_tenis, tab_vivo = st.tabs([
     "🏀 NBA Jugadores & Líneas",

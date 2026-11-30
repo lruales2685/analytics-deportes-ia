@@ -72,7 +72,7 @@ def buscar_linea_real_jugador(nombre_jugador, mercado_codigo):
     import unicodedata
     api_key = st.secrets.get("ODDS_API_KEY", "")
     if not api_key or not mercado_codigo:
-        return None, None
+        return None, None, "Sin partido hoy"
         
     def norm(t):
         return ''.join(c for c in unicodedata.normalize('NFD', str(t)) if unicodedata.category(c) != 'Mn').lower().strip()
@@ -81,16 +81,17 @@ def buscar_linea_real_jugador(nombre_jugador, mercado_codigo):
     try:
         eventos, _ = obtener_cuotas_vivo("basketball_nba", api_key)
         for ev in eventos:
+            partido_txt = f"{ev['away_team']} @ {ev['home_team']}"
             datos_p, _ = obtener_props_nba_evento(ev["id"], api_key)
             for bm in datos_p.get("bookmakers", []):
                 for m in bm.get("markets", []):
                     if m["key"] == mercado_codigo:
                         for out in m.get("outcomes", []):
                             if out.get("name") == "Over" and norm(out.get("description", "")) == nombre_objetivo:
-                                return float(out.get("point")), float(out.get("price"))
+                                return float(out.get("point")), float(out.get("price")), partido_txt
     except Exception:
         pass
-    return None, None
+    return None, None, "Sin partido listado hoy"
 
 st.title("📊 Plataforma Deportiva con IA")
 
@@ -193,7 +194,8 @@ with tab_nba:
     with col_sel2:
         mercado_sel = st.selectbox("Estadística / Mercado:", list(mapa_odds_mkt.keys()))
     
-    linea_casa, cuota_casa = buscar_linea_real_jugador(seleccionado, mapa_odds_mkt[mercado_sel])
+    # 1. Capturamos línea, cuota y partido de hoy
+    linea_casa, cuota_casa, partido_hoy = buscar_linea_real_jugador(seleccionado, mapa_odds_mkt[mercado_sel])
     valor_inicial = linea_casa if linea_casa is not None else (1.5 if "Asistencias" in mercado_sel or "Triples" in mercado_sel else 14.5)
 
     with col_sel3:
@@ -205,35 +207,34 @@ with tab_nba:
             key=f"linea_{seleccionado}_{mercado_sel}"
         )
 
-    # Descargamos datos del jugador aquí para calcular de inmediato su cuota justa histórica
     info_jugador = [j for j in todos_jugadores if j['full_name'] == seleccionado]
-    pid = info_jugador[0]['id']
+    pid = info_jugador['id']
 
     with st.spinner(f"Cargando perfil gráfico de {seleccionado}..."):
         df_nba, equipo_jug, pos_jug, url_foto = obtener_datos_completos_nba(pid, seleccionado)
 
     mapa_cols = {
-        "Puntos (PTS)": "PTS",
-        "Asistencias (AST)": "AST",
-        "Rebotes (REB)": "REB",
-        "Triples (3PM)": "FG3M",
-        "PRA (P+R+A)": "PRA",
-        "P+R (PTS+REB)": "P+R",
-        "Robos (STL)": "STL"
+        "Puntos (PTS)": "PTS", "Asistencias (AST)": "AST", "Rebotes (REB)": "REB",
+        "Triples (3PM)": "FG3M", "PRA (P+R+A)": "PRA", "P+R (PTS+REB)": "P+R", "Robos (STL)": "STL"
     }
     col_activa = mapa_cols[mercado_sel]
 
-    # Calculamos % histórico (L10) y Cuota Justa (Valor Real)
-    cuota_justa = None
+    # 2. Cálculo de Probabilidad y Cuota Justa Ponderada (50% L10 + 30% L20 + 20% Temp)
+    cuota_ponderada = None
+    prob_ponderada = 0.0
     if not df_nba.empty:
         df_nba['PRA'] = df_nba['PTS'] + df_nba['REB'] + df_nba['AST']
         df_nba['P+R'] = df_nba['PTS'] + df_nba['REB']
         df_nba['Rival'] = df_nba['MATCHUP'].apply(lambda x: x.split()[-1])
         df_nba['Condicion'] = df_nba['MATCHUP'].apply(lambda x: 'Visitante' if '@' in x else 'Local')
-        
-        porc_l10_calc = (df_nba[col_activa].head(10) > linea_eval).mean() * 100
-        if porc_l10_calc > 0:
-            cuota_justa = round(100 / porc_l10_calc, 2)
+
+        p10 = (df_nba[col_activa].head(10) > linea_eval).mean() * 100
+        p20 = (df_nba[col_activa].head(20) > linea_eval).mean() * 100
+        ptemp = (df_nba[col_activa] > linea_eval).mean() * 100
+
+        prob_ponderada = (0.50 * p10) + (0.30 * p20) + (0.20 * ptemp)
+        if prob_ponderada > 0:
+            cuota_ponderada = round(100 / prob_ponderada, 2)
 
     with col_sel4:
         st.metric(
@@ -243,13 +244,12 @@ with tab_nba:
         )
 
     with col_sel5:
-        dif_cuota = round(cuota_casa - cuota_justa, 2) if (cuota_casa and cuota_justa) else None
+        dif_cuota = round(cuota_casa - cuota_ponderada, 2) if (cuota_casa and cuota_ponderada) else None
         st.metric(
-            label="Cuota Justa (L10)",
-            value=f"{cuota_justa:.2f}" if cuota_justa else "-",
-            delta=f"{dif_cuota:+.2f} vs Casa" if dif_cuota is not None else "Base últimos 10 PJ"
+            label="Cuota Ponderada",
+            value=f"{cuota_ponderada:.2f}" if cuota_ponderada else "-",
+            delta=f"{dif_cuota:+.2f} vs Casa ({prob_ponderada:.0f}%)" if dif_cuota is not None else f"Prob. pond: {prob_ponderada:.0f}%"
         )
-
     
     with st.spinner(f"Cargando perfil gráfico de {seleccionado}..."):
         df_nba, equipo_jug, pos_jug, url_foto = obtener_datos_completos_nba(pid, seleccionado)
@@ -385,6 +385,22 @@ with tab_nba:
             with st.expander("📋 Ver Tabla Detallada de Partidos"):
                 cols_t = ['GAME_DATE', 'MATCHUP', 'WL', 'MIN', 'PTS', 'REB', 'AST', 'FG3M', 'STL', 'FGA', 'PRA']
                 st.dataframe(df_plot.iloc[::-1][cols_t], use_container_width=True, hide_index=True)
+            st.markdown("### 🤖 Evaluación Estadística con IA")
+            if st.button("Evaluar Probabilidad y Contexto con IA", type="primary"):
+                with st.spinner("Analizando métricas, rival y diferencia de cuotas..."):
+                    prompt_eval = (
+                        f"Actúa como analista cuantitativo de baloncesto NBA. Evalúa objetivamente los siguientes datos reales para "
+                        f"{seleccionado} ({equipo_jug}) en el mercado Over {linea_eval} {mercado_sel} para el partido {partido_hoy}:\n"
+                        f"- Cuota Casa de Apuestas: {cuota_casa} (Probabilidad implícita: {100/cuota_casa:.1f}% si hay cuota)\n"
+                        f"- Probabilidad Ponderada Histórica (50% L10, 30% L20, 20% Temp): {prob_ponderada:.1f}% (Cuota Ponderada: {cuota_ponderada})\n"
+                        f"- Porcentajes por tramo: L5={p_l5}, L10={p_l10}, L20={p_l20}, Temporada={p_temp}\n"
+                        f"- Promedio reciente en gráfico: {prom_actual:.1f} | Minutos promedio: {df_plot['MIN'].mean():.1f}\n\n"
+                        f"Estructura tu respuesta en 3 bloques cortos:\n"
+                        f"1. **Probabilidad Estimada Ajustada (%)**: Indica un porcentaje estimado realista justificando si el historial sostiene la cuota actual.\n"
+                        f"2. **Factores a Favor**: 2 puntos concretos basados en los números.\n"
+                        f"3. **Factores de Riesgo / Varianza**: 2 puntos a vigilar (ej. tamaño de muestra, minutos o rival), manteniendo un enfoque estrictamente estadístico."
+                    )
+                    st.info(consultar_ia_segura(prompt_eval))
 
 with tab_futbol:
     st.subheader("⚽ Estadísticas de Goles en Primera Mitad (1T)")

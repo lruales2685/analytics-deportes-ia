@@ -821,69 +821,73 @@ with tab_tenis:
             return {}
 
     @st.cache_data(ttl=3600)
-    def obtener_historial_sets_tenis(circuito, player_id, anios_atras=2):
-        dom = "site.api." + "espn.com"
+    def obtener_historial_sets_tenis(circuito, nombre_jugador, anios_atras=3):
+        import unicodedata
+        def norm(t):
+            return ''.join(c for c in unicodedata.normalize('NFD', str(t)) if unicodedata.category(c) != 'Mn').lower().strip()
+
+        repo = "tennis_atp" if circuito == "atp" else "tennis_wta"
+        prefijo = "atp_matches" if circuito == "atp" else "wta_matches"
         anio_actual = datetime.date.today().year
         anios = [anio_actual - i for i in range(anios_atras)]
-        filas = []
-        vistos = set()
+        nombre_norm = norm(nombre_jugador)
+        apellido_norm = nombre_norm.split()[-1] if nombre_norm else ""
 
+        dfs = []
         for anio in anios:
-            url = f"https://{dom}/apis/site/v2/sports/tennis/{circuito}/athletes/{player_id}/schedule"
+            url_csv = f"https://githubusercontent.com{repo}/master/{prefijo}_{anio}.csv"
             try:
-                resp = requests.get(url, params={"season": anio}, timeout=10).json()
-                for ev in resp.get("events", []):
-                    eid = ev.get("id")
-                    if eid in vistos:
-                        continue
-                    comp = next(iter(ev.get("competitions", [])), {})
-                    if not comp.get("status", {}).get("type", {}).get("completed", False):
-                        continue
-                    comps = comp.get("competitors", [])
-                    if len(comps) < 2:
-                        continue
-                    j_propio = next((c for c in comps if str(c.get("id")) == str(player_id)), None)
-                    j_rival = next((c for c in comps if str(c.get("id")) != str(player_id)), None)
-                    if not j_propio or not j_rival:
-                        continue
-
-                    ls_p = j_propio.get("linescores", [])
-                    ls_r = j_rival.get("linescores", [])
-                    n_sets = max(len(ls_p), len(ls_r))
-                    # Solo partidos al mejor de 3 sets (descartamos Grand Slams masculinos a 5 sets si n_sets > 3)
-                    if n_sets < 2 or n_sets > 3:
-                        continue
-
-                    sets_ganados = sum(1 for a, b in zip(ls_p, ls_r) if float(a.get("value", 0)) > float(b.get("value", 0)))
-                    sets_perdidos = n_sets - sets_ganados
-                    superficie = comp.get("venue", {}).get("court", "") or ev.get("surface", {}).get("text", "Dura")
-                    if "clay" in str(superficie).lower():
-                        sup_limpia = "Arcilla"
-                    elif "grass" in str(superficie).lower():
-                        sup_limpia = "Césped"
-                    else:
-                        sup_limpia = "Dura"
-
-                    vistos.add(eid)
-                    rival_nom = j_rival.get("athlete", {}).get("shortName", j_rival.get("athlete", {}).get("displayName", "Rival"))
-                    filas.append({
-                        "Fecha": ev.get("date", "")[:10],
-                        "Rival": rival_nom,
-                        "Rival_ID": str(j_rival.get("id", "")),
-                        "Superficie": sup_limpia,
-                        "Sets_Total": n_sets,
-                        "Marcador_Sets": f"{sets_ganados}-{sets_perdidos}",
-                        "Es_3_Sets": 1 if n_sets == 3 else 0,
-                        "Es_2_Sets": 1 if n_sets == 2 else 0
-                    })
+                df_y = pd.read_csv(url_csv, usecols=["tourney_date", "surface", "best_of", "winner_name", "loser_name", "score"])
+                dfs.append(df_y)
             except Exception:
                 continue
 
-        df = pd.DataFrame(filas)
-        if not df.empty:
-            df = df.sort_values("Fecha", ascending=False).reset_index(drop=True)
-        return df
+        if not dfs:
+            return pd.DataFrame()
 
+        df_all = pd.concat(dfs, ignore_index=True)
+        # Filtramos partidos al mejor de 3 sets donde participó el tenista
+        df_all = df_all[df_all["best_of"] == 3].copy()
+        mask_jug = (
+            df_all["winner_name"].apply(lambda x: norm(x) == nombre_norm or (apellido_norm and apellido_norm in norm(x))) |
+            df_all["loser_name"].apply(lambda x: norm(x) == nombre_norm or (apellido_norm and apellido_norm in norm(x)))
+        )
+        df_jug = df_all[mask_jug].copy()
+
+        filas = []
+        sup_map = {"Hard": "Dura", "Clay": "Arcilla", "Grass": "Césped", "Carpet": "Dura"}
+        for _, r in df_jug.iterrows():
+            score_txt = str(r.get("score", "")).strip()
+            if not score_txt or "W/O" in score_txt or "RET" in score_txt or "DEF" in score_txt:
+                continue
+            sets_lista = [s for s in score_txt.split() if "-" in s]
+            n_sets = len(sets_lista)
+            if n_sets < 2 or n_sets > 3:
+                continue
+
+            gano = (norm(r["winner_name"]) == nombre_norm) or (apellido_norm and apellido_norm in norm(r["winner_name"]))
+            rival_full = r["loser_name"] if gano else r["winner_name"]
+            marcador_sets = f"2-{n_sets - 2}" if gano else f"{n_sets - 2}-2"
+            fecha_str = str(r["tourney_date"])
+            fecha_fmt = f"{fecha_str[:4]}-{fecha_str[4:6]}-{fecha_str[6:8]}" if len(fecha_str) == 8 else fecha_str
+
+            filas.append({
+                "Fecha": fecha_fmt,
+                "Rival": rival_full.split()[-1],
+                "Rival_Norm": norm(rival_full),
+                "Superficie": sup_map.get(str(r.get("surface", "Hard")), "Dura"),
+                "Sets_Total": n_sets,
+                "Marcador_Sets": marcador_sets,
+                "Es_3_Sets": 1 if n_sets == 3 else 0,
+                "Es_2_Sets": 1 if n_sets == 2 else 0
+            })
+
+        df_res = pd.DataFrame(filas)
+        if not df_res.empty:
+            df_res = df_res.sort_values("Fecha", ascending=False).reset_index(drop=True)
+        return df_res
+
+    
     @st.cache_data(ttl=1800)
     def buscar_cuota_sets_tenis(circuito, jug1, jug2, mercado_sets):
         api_key = st.secrets.get("ODDS_API_KEY", "")
@@ -942,8 +946,8 @@ with tab_tenis:
             info_j2 = dict_tenis[jug2_sel]
 
         with st.spinner("Analizando historial de sets, superficie, H2H y cuotas en vivo..."):
-            df_t1_all = obtener_historial_sets_tenis(cod_circ, info_j1["id"], anios_atras=3)
-            df_t2_all = obtener_historial_sets_tenis(cod_circ, info_j2["id"], anios_atras=3)
+            df_t1_all = obtener_historial_sets_tenis(cod_circ, jug1_sel, anios_atras=3)
+            df_t2_all = obtener_historial_sets_tenis(cod_circ, jug2_sel, anios_atras=3)
             cuota_ten_vivo, casa_ten = buscar_cuota_sets_tenis(cod_circ, jug1_sel, jug2_sel, mercado_tenis)
 
         th1, th2, th3 = st.columns([1, 4, 1])
@@ -987,7 +991,8 @@ with tab_tenis:
                 ctemp_t = (ttemp_1 + ttemp_2) / 2
 
                 # Enfrentamientos directos (H2H) filtrando por Rival_ID
-                df_h2h_t = df_t1_all[df_t1_all["Rival_ID"] == str(info_j2["id"])].copy()
+                ap_j2_norm = ''.join(c for c in unicodedata.normalize('NFD', jug2_sel.split()[-1]) if unicodedata.category(c) != 'Mn').lower()
+                df_h2h_t = df_t1_all[df_t1_all["Rival_Norm"].str.contains(ap_j2_norm, na=False)].copy()
                 tiene_h2h_t = not df_h2h_t.empty
                 h2h_t5 = df_h2h_t[col_objetivo].head(5).mean() * 100 if tiene_h2h_t else c10_t
                 h2h_t10 = df_h2h_t[col_objetivo].head(10).mean() * 100 if tiene_h2h_t else c10_t

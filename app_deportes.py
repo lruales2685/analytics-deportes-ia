@@ -36,7 +36,7 @@ def consultar_ia_segura(prompt):
             continue
     return "⚠️ Los servidores gratuitos de IA están saturados en este segundo. Tus tablas y cálculos estadísticos ya están listos arriba; intenta el resumen de IA en unos segundos."
 
-ODDS_API_KEY = "52cc47e78d8f68163f8d39ff3ada008d"
+ODDS_API_KEY = "b31dce53e80bbcaddd755141d3385865"
 @st.cache_data(ttl=1800)
 def obtener_cuotas_vivo(deporte_key, api_key, mercados="h2h,totals"):
     import requests

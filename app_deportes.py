@@ -513,7 +513,7 @@ with tab_futbol:
                 comp = next(iter(ev.get("competitions", [])), {})
                 if comp.get("status", {}).get("type", {}).get("completed", False):
                     eventos_jugados.append((ev, comp))
-            eventos_jugados.sort(key=lambda x: x.get("date", ""))
+            eventos_jugados.sort(key=lambda x: next(iter(x)).get("date", ""))
             ultimos_eventos = eventos_jugados[-25:]
 
             def procesar_partido_ht(item):

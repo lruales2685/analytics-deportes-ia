@@ -823,7 +823,6 @@ with tab_tenis:
     @st.cache_data(ttl=3600)
     def obtener_historial_sets_tenis(circuito, nombre_jugador, anios_atras=3):
         import unicodedata
-        from concurrent.futures import ThreadPoolExecutor
 
         def norm(t):
             return ''.join(c for c in unicodedata.normalize('NFD', str(t)) if unicodedata.category(c) != 'Mn').lower().strip()
@@ -833,90 +832,38 @@ with tab_tenis:
         filas = []
         vistos = set()
 
-        # 1. Descargamos resultados recientes en tiempo real desde ESPN Scoreboard (últimos 60 días)
-        dom = "site.api." + "espn.com"
-        hoy = datetime.date.today()
-        fechas_str = [(hoy - datetime.timedelta(days=d)).strftime("%Y%m%d") for d in range(1, 61)]
-
-        def leer_dia_espn(f_str):
-            url = f"https://{dom}/apis/site/v2/sports/tennis/{circuito}/scoreboard"
-            encontrados = []
-            try:
-                data = requests.get(url, params={"dates": f_str}, timeout=6).json()
-                for ev in data.get("events", []):
-                    for grp in ev.get("groupings", [ev]):
-                        for comp in grp.get("competitions", []):
-                            if not comp.get("status", {}).get("type", {}).get("completed", False):
-                                continue
-                            comps = comp.get("competitors", [])
-                            if len(comps) != 2:
-                                continue
-                            n0 = norm(comps.get("athlete", {}).get("displayName", ""))
-                            n1 = norm(comps.get("athlete", {}).get("displayName", ""))
-                            if not ((nombre_norm == n0 or (len(apellido_norm) > 3 and apellido_norm in n0)) or
-                                    (nombre_norm == n1 or (len(apellido_norm) > 3 and apellido_norm in n1))):
-                                continue
-                            es_c0 = (nombre_norm == n0 or (len(apellido_norm) > 3 and apellido_norm in n0))
-                            jp = comps if es_c0 else comps
-                            jr = comps if es_c0 else comps
-                            ls_p = jp.get("linescores", [])
-                            ls_r = jr.get("linescores", [])
-                            n_sets = max(len(ls_p), len(ls_r))
-                            if n_sets < 2 or n_sets > 3:
-                                continue
-                            s_gan = sum(1 for a, b in zip(ls_p, ls_r) if float(a.get("value", 0)) > float(b.get("value", 0)))
-                            s_per = n_sets - s_gan
-                            sup_raw = str(ev.get("surface", {}).get("text", "") or comp.get("venue", {}).get("court", "")).lower()
-                            sup = "Arcilla" if "clay" in sup_raw else ("Césped" if "grass" in sup_raw else "Dura")
-                            rival_full = jr.get("athlete", {}).get("displayName", "Rival")
-                            encontrados.append({
-                                "Fecha": f"{f_str[:4]}-{f_str[4:6]}-{f_str[6:8]}",
-                                "Rival": rival_full.split()[-1],
-                                "Rival_Norm": norm(rival_full),
-                                "Superficie": sup,
-                                "Sets_Total": n_sets,
-                                "Marcador_Sets": f"{s_gan}-{s_per}",
-                                "Es_3_Sets": 1 if n_sets == 3 else 0,
-                                "Es_2_Sets": 1 if n_sets == 2 else 0
-                            })
-            except Exception:
-                pass
-            return encontrados
-
-        with ThreadPoolExecutor(max_workers=12) as ex:
-            for lista_dia in ex.map(leer_dia_espn, fechas_str):
-                for item in lista_dia:
-                    clave_u = (item["Fecha"], item["Rival_Norm"], item["Marcador_Sets"])
-                    if clave_u not in vistos:
-                        vistos.add(clave_u)
-                        filas.append(item)
-
-        # 2. Complementamos con historial ATP/WTA de Jeff Sackmann (2024 y 2023) para muestra larga y H2H
         repo = "tennis_atp" if circuito == "atp" else "tennis_wta"
         pref = "atp_matches" if circuito == "atp" else "wta_matches"
         sup_map = {"Hard": "Dura", "Clay": "Arcilla", "Grass": "Césped", "Carpet": "Dura"}
-        for anio_resp in (2024, 2023):
+
+        # Descargamos los archivos anuales confirmados en GitHub (2024, 2023, 2022)
+        for anio_resp in (2024, 2023, 2022):
+            url_csv = f"https://githubusercontent.com{repo}/master/{pref}_{anio_resp}.csv"
             try:
-                df_r = pd.read_csv(f"https://raw.githubusercontent.com/JeffSackmann/{repo}/master/{pref}_{anio_resp}.csv", low_memory=False)
+                df_r = pd.read_csv(url_csv, low_memory=False)
                 if "best_of" in df_r.columns:
                     df_r = df_r[pd.to_numeric(df_r["best_of"], errors="coerce") == 3]
+
                 mask_j = (
                     df_r["winner_name"].apply(lambda x: norm(x) == nombre_norm or (len(apellido_norm) > 3 and apellido_norm in norm(x))) |
                     df_r["loser_name"].apply(lambda x: norm(x) == nombre_norm or (len(apellido_norm) > 3 and apellido_norm in norm(x)))
                 )
                 for _, r in df_r[mask_j].iterrows():
                     score_txt = str(r.get("score", "")).strip()
-                    if not score_txt or any(k in score_txt for k in ["W/O", "RET", "DEF", "ABD"]):
+                    if not score_txt or any(k in score_txt for k in ("W/O", "RET", "DEF", "ABD")):
                         continue
                     sets_l = [s for s in score_txt.split() if "-" in s]
                     n_s = len(sets_l)
                     if n_s < 2 or n_s > 3:
                         continue
+
                     gano = (norm(r["winner_name"]) == nombre_norm) or (len(apellido_norm) > 3 and apellido_norm in norm(r["winner_name"]))
                     rival_full = str(r["loser_name"] if gano else r["winner_name"])
+                    marcador_str = f"2-{n_s - 2}" if gano else f"{n_s - 2}-2"
                     f_raw = next(iter(str(r["tourney_date"]).split(".")), "")
                     f_fmt = f"{f_raw[:4]}-{f_raw[4:6]}-{f_raw[6:8]}" if len(f_raw) == 8 else f_raw
-                    clave_u = (f_fmt, norm(rival_full), f"2-{n_s - 2}" if gano else f"{n_s - 2}-2")
+                    clave_u = (f_fmt, norm(rival_full), marcador_str)
+
                     if clave_u not in vistos:
                         vistos.add(clave_u)
                         filas.append({
@@ -925,7 +872,7 @@ with tab_tenis:
                             "Rival_Norm": norm(rival_full),
                             "Superficie": sup_map.get(str(r.get("surface", "Hard")), "Dura"),
                             "Sets_Total": n_s,
-                            "Marcador_Sets": clave_u,
+                            "Marcador_Sets": marcador_str,
                             "Es_3_Sets": 1 if n_s == 3 else 0,
                             "Es_2_Sets": 1 if n_s == 2 else 0
                         })
@@ -995,10 +942,10 @@ with tab_tenis:
         info_j1 = dict_tenis[jug1_sel]
         info_j2 = dict_tenis[jug2_sel]
 
-        with st.spinner("Analizando historial de sets, superficie, H2H y cuotas en vivo..."):
-            df_t1_all = obtener_historial_sets_tenis(cod_circ, jug1_sel, anios_atras=3)
-            df_t2_all = obtener_historial_sets_tenis(cod_circ, jug2_sel, anios_atras=3)
-            cuota_ten_vivo, casa_ten = buscar_cuota_sets_tenis(cod_circ, jug1_sel, jug2_sel, mercado_tenis)
+    with st.spinner("Analizando historial de sets, superficie, H2H y cuotas en vivo..."):
+        df_t1_all = obtener_historial_sets_tenis(cod_circ, jug1_sel, anios_atras=3)
+        df_t2_all = obtener_historial_sets_tenis(cod_circ, jug2_sel, anios_atras=3)
+        cuota_ten_vivo, casa_ten = buscar_cuota_sets_tenis(cod_circ, jug1_sel, jug2_sel, mercado_tenis)
 
         th1, th2, th3 = st.columns([1, 4, 1])
         with th1:

@@ -1169,98 +1169,164 @@ with tab_vivo:
     @st.cache_data(ttl=900)
     def descargar_cartelera_vivo(sport_key):
         api_key = st.secrets.get("ODDS_API_KEY", "")
-        if not api_key:
-            return [], "Falta configurar ODDS_API_KEY en Secrets."
-
         dom_odds = "api." + "the-odds-api.com"
         clave_real = sport_key
 
-        try:
-            # Si es tenis, detectamos dinámicamente el torneo ATP o WTA activo esta semana
-            if sport_key in ("TENIS_ATP_AUTO", "TENIS_WTA_AUTO"):
-                pref_t = "tennis_atp" if sport_key == "TENIS_ATP_AUTO" else "tennis_wta"
-                lista_dep = requests.get(f"https://{dom_odds}/v4/sports/", params={"apiKey": api_key}, timeout=8).json()
-                clave_real = next((d["key"] for d in lista_dep if pref_t in d.get("key", "") and d.get("active")), None)
-                if not clave_real:
-                    return [], "No hay torneos ATP/WTA activos con cuotas abiertas en este momento."
+        # 1. Intento principal con The Odds API (si hay créditos disponibles)
+        if api_key:
+            try:
+                if sport_key in ("TENIS_ATP_AUTO", "TENIS_WTA_AUTO"):
+                    pref_t = "tennis_atp" if sport_key == "TENIS_ATP_AUTO" else "tennis_wta"
+                    lista_dep = requests.get(f"https://{dom_odds}/v4/sports/", params={"apiKey": api_key}, timeout=8).json()
+                    if isinstance(lista_dep, list):
+                        clave_real = next((d["key"] for d in lista_dep if pref_t in d.get("key", "") and d.get("active")), None)
 
-            url = f"https://{dom_odds}/v4/sports/{clave_real}/odds/"
-            resp = requests.get(
-                url,
-                params={"apiKey": api_key, "regions": "eu,uk,us", "markets": "h2h,totals", "oddsFormat": "decimal"},
-                timeout=12
-            )
-            if resp.status_code != 200:
-                return [], f"Aviso de API ({resp.status_code}): verifica tu cuota mensual de The Odds API."
+                if clave_real and clave_real not in ("TENIS_ATP_AUTO", "TENIS_WTA_AUTO"):
+                    url = f"https://{dom_odds}/v4/sports/{clave_real}/odds/"
+                    resp = requests.get(
+                        url,
+                        params={"apiKey": api_key, "regions": "eu,uk,us", "markets": "h2h,totals", "oddsFormat": "decimal"},
+                        timeout=10
+                    )
+                    if resp.status_code == 200:
+                        eventos = resp.json()
+                        filas = []
+                        for ev in eventos:
+                            local = ev.get("home_team", "")
+                            visita = ev.get("away_team", "")
+                            fecha_iso = ev.get("commence_time", "")
+                            try:
+                                dt_utc = datetime.datetime.fromisoformat(fecha_iso.replace("Z", "+00:00"))
+                                hora_local = (dt_utc - datetime.timedelta(hours=5)).strftime("%Y-%m-%d %H:%M")
+                            except Exception:
+                                hora_local = fecha_iso[:16].replace("T", " ")
 
-            eventos = resp.json()
-            filas = []
-            for ev in eventos:
-                local = ev.get("home_team", "")
-                visita = ev.get("away_team", "")
-                fecha_iso = ev.get("commence_time", "")
-                try:
-                    dt_utc = datetime.datetime.fromisoformat(fecha_iso.replace("Z", "+00:00"))
-                    dt_ec = dt_utc - datetime.timedelta(hours=5)
-                    hora_local = dt_ec.strftime("%Y-%m-%d %H:%M")
-                except Exception:
-                    hora_local = fecha_iso[:16].replace("T", " ")
+                            bms = ev.get("bookmakers", [])
+                            if not bms:
+                                continue
+                            bms_ord = sorted(bms, key=lambda b: 0 if "bet365" in b.get("key", "").lower() else 1)
+                            bm_sel = next(iter(bms_ord), {})
+                            casa_nombre = bm_sel.get("title", "Casa")
 
-                bms = ev.get("bookmakers", [])
-                if not bms:
-                    continue
+                            c_loc, c_emp, c_vis, linea_tot, c_over, c_under = None, None, None, None, None, None
+                            for m in bm_sel.get("markets", []):
+                                if m.get("key") == "h2h":
+                                    for out in m.get("outcomes", []):
+                                        if out.get("name") == local:
+                                            c_loc = float(out.get("price", 0))
+                                        elif out.get("name") == visita:
+                                            c_vis = float(out.get("price", 0))
+                                        elif out.get("name") == "Draw":
+                                            c_emp = float(out.get("price", 0))
+                                elif m.get("key") == "totals":
+                                    for out in m.get("outcomes", []):
+                                        if out.get("name") == "Over":
+                                            linea_tot = float(out.get("point", 0))
+                                            c_over = float(out.get("price", 0))
+                                        elif out.get("name") == "Under":
+                                            c_under = float(out.get("price", 0))
 
-                # Priorizamos Bet365 como primera opción
-                bms_ord = sorted(bms, key=lambda b: 0 if "bet365" in b.get("key", "").lower() else 1)
-                bm_sel = next(iter(bms_ord), {})
-                casa_nombre = bm_sel.get("title", "Casa")
+                            if c_loc and c_vis:
+                                filas.append({
+                                    "Hora (EC)": hora_local,
+                                    "Evento": f"{local} vs {visita}",
+                                    "Local": local,
+                                    "Visita": visita,
+                                    "Casa": casa_nombre,
+                                    "Cuota Local": c_loc,
+                                    "Cuota Empate": c_emp if c_emp else 0.0,
+                                    "Cuota Visita": c_vis,
+                                    "Prob. Local (%)": round(100 / c_loc, 1),
+                                    "Prob. Visita (%)": round(100 / c_vis, 1),
+                                    "Línea Total": linea_tot if linea_tot else 0.0,
+                                    "Cuota Over": c_over if c_over else 0.0,
+                                    "Cuota Under": c_under if c_under else 0.0
+                                })
+                        if filas:
+                            return pd.DataFrame(filas), None
+            except Exception:
+                pass
 
-                c_loc, c_emp, c_vis = None, None, None
-                linea_tot, c_over, c_under = None, None, None
+        # 2. Respaldo gratuito e ilimitado con ESPN Scoreboard (si The Odds API agotó créditos)
+        mapa_espn_vivo = {
+            "basketball_nba": "basketball/nba",
+            "soccer_epl": "soccer/eng.1",
+            "soccer_spain_la_liga": "soccer/esp.1",
+            "soccer_italy_serie_a": "soccer/ita.1",
+            "soccer_germany_bundesliga": "soccer/ger.1",
+            "soccer_france_ligue_one": "soccer/fra.1",
+            "soccer_uefa_champs_league": "soccer/uefa.champions",
+            "soccer_conmebol_copa_libertadores": "soccer/conmebol.libertadores",
+            "soccer_mexico_ligamx": "soccer/mex.1",
+            "soccer_usa_mls": "soccer/usa.1",
+            "TENIS_ATP_AUTO": "tennis/atp",
+            "TENIS_WTA_AUTO": "tennis/wta"
+        }
+        ruta_espn = mapa_espn_vivo.get(sport_key, "basketball/nba")
+        dom_espn = "site.api." + "espn.com"
+        hoy = datetime.date.today()
+        fechas_espn = [(hoy + datetime.timedelta(days=d)).strftime("%Y%m%d") for d in range(0, 4)]
 
-                for m in bm_sel.get("markets", []):
-                    if m.get("key") == "h2h":
-                        for out in m.get("outcomes", []):
-                            if out.get("name") == local:
-                                c_loc = float(out.get("price", 0))
-                            elif out.get("name") == visita:
-                                c_vis = float(out.get("price", 0))
-                            elif out.get("name") == "Draw":
-                                c_emp = float(out.get("price", 0))
-                    elif m.get("key") == "totals":
-                        for out in m.get("outcomes", []):
-                            if out.get("name") == "Over":
-                                linea_tot = float(out.get("point", 0))
-                                c_over = float(out.get("price", 0))
-                            elif out.get("name") == "Under":
-                                c_under = float(out.get("price", 0))
+        def ml_a_decimal(ml):
+            try:
+                ml = float(ml)
+                return round(1 + (ml / 100), 2) if ml > 0 else round(1 + (100 / abs(ml)), 2)
+            except Exception:
+                return None
 
-                if not c_loc or not c_vis:
-                    continue
+        filas_espn = []
+        vistos_e = set()
+        for f_str in fechas_espn:
+            try:
+                data_e = requests.get(f"https://{dom_espn}/apis/site/v2/sports/{ruta_espn}/scoreboard", params={"dates": f_str}, timeout=8).json()
+                for ev in data_e.get("events", []):
+                    eid = ev.get("id")
+                    if eid in vistos_e:
+                        continue
+                    comp = next(iter(ev.get("competitions", [])), {})
+                    if comp.get("status", {}).get("type", {}).get("completed", False):
+                        continue
+                    comps = comp.get("competitors", [])
+                    if len(comps) < 2:
+                        continue
+                    eq_loc = next((c for c in comps if c.get("homeAway") == "home"), comps)
+                    eq_vis = next((c for c in comps if c.get("homeAway") == "away"), comps[-1])
+                    nom_l = eq_loc.get("team", {}).get("displayName") or eq_loc.get("athlete", {}).get("displayName", "Local")
+                    nom_v = eq_vis.get("team", {}).get("displayName") or eq_vis.get("athlete", {}).get("displayName", "Visita")
 
-                prob_loc = round(100 / c_loc, 1)
-                prob_vis = round(100 / c_vis, 1)
-                filas.append({
-                    "Hora (EC)": hora_local,
-                    "Evento": f"{local} vs {visita}",
-                    "Local": local,
-                    "Visita": visita,
-                    "Casa": casa_nombre,
-                    "Cuota Local": c_loc,
-                    "Cuota Empate": c_emp if c_emp else 0.0,
-                    "Cuota Visita": c_vis,
-                    "Prob. Local (%)": prob_loc,
-                    "Prob. Visita (%)": prob_vis,
-                    "Línea Total": linea_tot if linea_tot else 0.0,
-                    "Cuota Over": c_over if c_over else 0.0,
-                    "Cuota Under": c_under if c_under else 0.0
-                })
+                    fecha_iso = ev.get("date", "")
+                    try:
+                        dt_utc = datetime.datetime.fromisoformat(fecha_iso.replace("Z", "+00:00"))
+                        hora_ec = (dt_utc - datetime.timedelta(hours=5)).strftime("%Y-%m-%d %H:%M")
+                    except Exception:
+                        hora_ec = f"{f_str[:4]}-{f_str[4:6]}-{f_str[6:8]}"
 
-            df_cart = pd.DataFrame(filas)
-            return df_cart, None
-        except Exception as e:
-            return pd.DataFrame(), f"Error al consultar cartelera: {e}"
+                    odds_info = next(iter(comp.get("odds", [])), {})
+                    c_l = ml_a_decimal(odds_info.get("homeTeamOdds", {}).get("moneyLine")) or 1.90
+                    c_v = ml_a_decimal(odds_info.get("awayTeamOdds", {}).get("moneyLine")) or 1.90
+                    tot_l = float(odds_info.get("overUnder", 0) or 0)
 
+                    vistos_e.add(eid)
+                    filas_espn.append({
+                        "Hora (EC)": hora_ec,
+                        "Evento": f"{nom_l} vs {nom_v}",
+                        "Local": nom_l,
+                        "Visita": nom_v,
+                        "Casa": odds_info.get("provider", {}).get("name", "ESPN / Mercado"),
+                        "Cuota Local": c_l,
+                        "Cuota Empate": 0.0,
+                        "Cuota Visita": c_v,
+                        "Prob. Local (%)": round(100 / c_l, 1),
+                        "Prob. Visita (%)": round(100 / c_v, 1),
+                        "Línea Total": tot_l,
+                        "Cuota Over": 1.91 if tot_l > 0 else 0.0,
+                        "Cuota Under": 1.91 if tot_l > 0 else 0.0
+                    })
+            except Exception:
+                continue
+
+        return pd.DataFrame(filas_espn), None
+    
     vc1, vc2, vc3 = st.columns([2.2, 2, 1.8])
     with vc1:
         dep_cart_sel = st.selectbox("Competición / Deporte:", list(deportes_cartelera.keys()), key="dep_cart")

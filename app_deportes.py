@@ -416,13 +416,50 @@ with tab_futbol:
     st.subheader("⚽ Escáner Especializado: +1.5 Goles 1ª Mitad (Over 1.5 HT)")
 
     ligas_futbol_map = {
+        # --- TOP EUROPA & TORNEOS UEFA ---
         "🏴󠁧󠁢󠁥󠁮󠁧󠁿 Premier League (Inglaterra)": {"espn": "eng.1", "odds": "soccer_epl"},
+        "🏴󠁧󠁢󠁥󠁮󠁧󠁿 Championship (Inglaterra 2ª)": {"espn": "eng.2", "odds": "soccer_efl_champ"},
+        "🏆 FA Cup (Inglaterra)": {"espn": "eng.fa", "odds": "soccer_fa_cup"},
         "🇪🇸 LaLiga (España)": {"espn": "esp.1", "odds": "soccer_spain_la_liga"},
+        "🇪🇸 LaLiga 2 (España 2ª)": {"espn": "esp.2", "odds": "soccer_spain_segunda_division"},
         "🇮🇹 Serie A (Italia)": {"espn": "ita.1", "odds": "soccer_italy_serie_a"},
+        "🇮🇹 Serie B (Italia 2ª)": {"espn": "ita.2", "odds": "soccer_italy_serie_b"},
+        "🇮🇹 Serie C (Italia 3ª)": {"espn": "ita.3", "odds": ""},
         "🇩🇪 Bundesliga (Alemania)": {"espn": "ger.1", "odds": "soccer_germany_bundesliga"},
+        "🇩🇪 2. Bundesliga (Alemania 2ª)": {"espn": "ger.2", "odds": "soccer_germany_bundesliga2"},
         "🇫🇷 Ligue 1 (Francia)": {"espn": "fra.1", "odds": "soccer_france_ligue_one"},
+        "🇳🇱 Eredivisie (Países Bajos)": {"espn": "ned.1", "odds": "soccer_netherlands_eredivisie"},
+        "🇵🇹 Liga Portugal (Primeira Liga)": {"espn": "por.1", "odds": "soccer_portugal_primeira_liga"},
+        "🇧🇪 Pro League (Bélgica)": {"espn": "bel.1", "odds": "soccer_belgium_first_div"},
+        "🇹🇷 Süper Lig (Turquía)": {"espn": "tur.1", "odds": "soccer_turkey_super_league"},
+        "🏴󠁧󠁢󠁳󠁣󠁴󠁿 Premiership (Escocia)": {"espn": "sco.1", "odds": "soccer_spl"},
+        "🇦🇹 Bundesliga (Austria)": {"espn": "aut.1", "odds": "soccer_austria_bundesliga"},
+        "🇨🇭 Super League (Suiza)": {"espn": "sui.1", "odds": "soccer_switzerland_superleague"},
+        "🇩🇰 Superliga (Dinamarca)": {"espn": "den.1", "odds": "soccer_denmark_superliga"},
+        "🇳🇴 Eliteserien (Noruega)": {"espn": "nor.1", "odds": "soccer_norway_eliteserien"},
+        "🇷🇴 Superliga (Rumania)": {"espn": "rou.1", "odds": "soccer_romania_liga_i"},
         "🏆 UEFA Champions League": {"espn": "uefa.champions", "odds": "soccer_uefa_champs_league"},
-        "🇪🇨 LigaPro (Ecuador)": {"espn": "ecu.1", "odds": ""}
+        "🏆 UEFA Europa League": {"espn": "uefa.europa", "odds": "soccer_uefa_europa_league"},
+        "🏆 UEFA Conference League": {"espn": "uefa.europa.conf", "odds": "soccer_uefa_europa_conference_league"},
+
+        # --- SUDAMÉRICA & CONMEBOL ---
+        "🇪🇨 LigaPro (Ecuador)": {"espn": "ecu.1", "odds": ""},
+        "🇦🇷 Liga Profesional (Argentina)": {"espn": "arg.1", "odds": "soccer_argentina_primera_division"},
+        "🇧🇷 Brasileirão Serie A (Brasil)": {"espn": "bra.1", "odds": "soccer_brazil_campeonato"},
+        "🇧🇷 Brasileirão Serie B (Brasil 2ª)": {"espn": "bra.2", "odds": "soccer_brazil_serie_b"},
+        "🇨🇱 Liga de Primera (Chile)": {"espn": "chi.1", "odds": "soccer_chile_campeonato"},
+        "🇧🇴 División Profesional (Bolivia)": {"espn": "bol.1", "odds": ""},
+        "🇨🇴 Primera A (Colombia)": {"espn": "col.1", "odds": ""},
+        "🇵🇪 Liga 1 (Perú)": {"espn": "per.1", "odds": ""},
+        "🏆 CONMEBOL Libertadores": {"espn": "conmebol.libertadores", "odds": "soccer_conmebol_copa_libertadores"},
+        "🏆 CONMEBOL Sudamericana": {"espn": "conmebol.sudamericana", "odds": "soccer_conmebol_copa_sudamericana"},
+
+        # --- ASIA, OCEANÍA & NORTEAMÉRICA ---
+        "🇸🇦 Saudi Professional League": {"espn": "ksa.1", "odds": "soccer_saudi_arabia_pro_league"},
+        "🇦🇺 A-League (Australia)": {"espn": "aus.1", "odds": "soccer_australia_aleague"},
+        "🇨🇳 Super League (China)": {"espn": "chn.1", "odds": "soccer_china_superleague"},
+        "🇺🇸 MLS (Estados Unidos)": {"espn": "usa.1", "odds": "soccer_usa_mls"},
+        "🇲🇽 Liga MX (México)": {"espn": "mex.1", "odds": "soccer_mexico_ligamx"}
     }
 
     @st.cache_data(ttl=3600)

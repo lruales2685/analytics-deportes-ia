@@ -790,121 +790,284 @@ with tab_futbol:
                     st.info(consultar_ia_segura(prompt_ht))
 
 with tab_tenis:
-    st.subheader("🎾 Tenis ATP & WTA: Duración (2 vs. 3 Sets) y Cuotas")
-    
-    col_t1, col_t2 = st.columns(2)
-    with col_t1:
-        circuito = st.selectbox("Selecciona Circuito:", ["👨 ATP (Hombres)", "👩 WTA (Mujeres)"])
-    with col_t2:
-        anio_tenis = st.selectbox("Temporada:", ["2026", "2025", "2024"])
-        
+    import plotly.graph_objects as go
+    import requests
+    import unicodedata
+    import datetime
+    from concurrent.futures import ThreadPoolExecutor
+
+    st.subheader("🎾 Escáner Especializado de Tenis: 2 Sets vs. 3 Sets (Over/Under 2.5 Sets)")
+
     @st.cache_data(ttl=3600)
-    def descargar_tenis_cuotas(circ, anio):
-        import requests
-        import io
-        tour = "atp" if "ATP" in circ else "wta"
-        dominio_gh = "raw." + "githubusercontent.com"
-        carpeta_gh = f"Aneeshers/tennis-sackmann-archive/main/{tour}"
-        url_espejo = f"https://{dominio_gh}/{carpeta_gh}/{tour}_matches_{anio}.csv"
-        
-        resp_gh = requests.get(url_espejo, timeout=20)
-        resp_gh.raise_for_status()
-        df_gh = pd.read_csv(io.BytesIO(resp_gh.content))
-        
-        df_gh = df_gh.rename(columns={
-            'winner_name': 'Winner', 'loser_name': 'Loser', 'surface': 'Surface',
-            'tourney_name': 'Tournament', 'tourney_date': 'Date', 'best_of': 'Best of'
-        })
-        df_gh['Comment'] = 'Completed'
-        df_gh['Total_Sets_Calc'] = df_gh['score'].apply(lambda s: len([x for x in str(s).split() if '-' in x]))
-        df_gh['Wsets'] = df_gh['Total_Sets_Calc']
-        df_gh['Lsets'] = 0
-        return df_gh
-
-    with st.spinner(f"Descargando datos y cuotas oficiales de {circuito} ({anio_tenis})..."):
+    def obtener_ranking_tenis(circuito="atp"):
+        dom = "site.api." + "espn.com"
+        url = f"https://{dom}/apis/site/v2/sports/tennis/{circuito}/rankings"
         try:
-            df_tenis = descargar_tenis_cuotas(circuito, anio_tenis)
-        except Exception as e:
-            df_tenis = pd.DataFrame()
-            st.error(f"No se pudo conectar con la base de Tennis-Data: {e}")
+            resp = requests.get(url, timeout=10).json()
+            jugadores = {}
+            primer_rank = next(iter(resp.get("rankings", [])), {})
+            for entry in primer_rank.get("ranks", [])[:120]:
+                ath = entry.get("athlete", {})
+                nombre = ath.get("displayName")
+                aid = ath.get("id")
+                headshot = ath.get("headshot", {}).get("href", "") if isinstance(ath.get("headshot"), dict) else ""
+                if not headshot and aid:
+                    dom_img = "a." + "espncdn.com"
+                    headshot = f"https://{dom_img}/i/headshots/tennis/players/full/{aid}.png"
+                if nombre and aid:
+                    jugadores[nombre] = {"id": str(aid), "foto": headshot, "rank": entry.get("current", "-")}
+            return jugadores
+        except Exception:
+            return {}
 
-    if not df_tenis.empty:
-        # Limpiamos partidos terminados (excluyendo retirados 'RET' o 'W/O') y filtramos al mejor de 3 sets
-        df_tenis = df_tenis[df_tenis['Comment'] == 'Completed'].copy()
-        if 'Best of' in df_tenis.columns:
-            df_tenis = df_tenis[df_tenis['Best of'] == 3].copy()
-            
-        df_tenis['Wsets'] = pd.to_numeric(df_tenis['Wsets'], errors='coerce')
-        df_tenis['Lsets'] = pd.to_numeric(df_tenis['Lsets'], errors='coerce')
-        df_tenis = df_tenis.dropna(subset=['Wsets', 'Lsets', 'Winner', 'Loser'])
-        df_tenis['Total_Sets'] = (df_tenis['Wsets'] + df_tenis['Lsets']).astype(int)
-        df_tenis = df_tenis[df_tenis['Total_Sets'].isin([2, 3])]
-        
-        jugadores_t = sorted(list(set(df_tenis['Winner']).union(set(df_tenis['Loser']))))
-        tenista_sel = st.selectbox("Busca o selecciona Tenista:", jugadores_t)
-        
-        # Panel de cuotas del próximo partido (2 Sets vs 3 Sets y Ganador)
-        st.markdown("#### 🎲 Cuotas del Próximo Partido (Opcional)")
-        q1, q2, q3 = st.columns(3)
-        cuota_2_sets = q1.number_input("Cuota Casa Apuestas: 2 Sets", min_value=1.01, value=1.55, step=0.05)
-        cuota_3_sets = q2.number_input("Cuota Casa Apuestas: 3 Sets", min_value=1.01, value=2.35, step=0.05)
-        cuota_gana = q3.number_input("Cuota Casa Apuestas: Gana Jugador", min_value=1.01, value=1.75, step=0.05)
+    @st.cache_data(ttl=3600)
+    def obtener_historial_sets_tenis(circuito, player_id, anios_atras=2):
+        dom = "site.api." + "espn.com"
+        anio_actual = datetime.date.today().year
+        anios = [anio_actual - i for i in range(anios_atras)]
+        filas = []
+        vistos = set()
 
-        if st.button("Analizar Tenista y Cuotas", type="primary"):
-            p_ten = df_tenis[(df_tenis['Winner'] == tenista_sel) | (df_tenis['Loser'] == tenista_sel)].copy()
-            
-            # Identificamos si ganó o perdió y cuál era su cuota en cada partido
-            p_ten['Resultado'] = p_ten['Winner'].apply(lambda w: 'Ganó' if w == tenista_sel else 'Perdió')
-            col_cw = 'AvgW' if 'AvgW' in p_ten.columns else ('B365W' if 'B365W' in p_ten.columns else None)
-            col_cl = 'AvgL' if 'AvgL' in p_ten.columns else ('B365L' if 'B365L' in p_ten.columns else None)
-            
-            if col_cw and col_cl:
-                p_ten['Cuota_Jugador'] = p_ten.apply(lambda r: r[col_cw] if r['Winner'] == tenista_sel else r[col_cl], axis=1)
-                p_ten['Cuota_Rival'] = p_ten.apply(lambda r: r[col_cl] if r['Winner'] == tenista_sel else r[col_cw], axis=1)
+        for anio in anios:
+            url = f"https://{dom}/apis/site/v2/sports/tennis/{circuito}/athletes/{player_id}/schedule"
+            try:
+                resp = requests.get(url, params={"season": anio}, timeout=10).json()
+                for ev in resp.get("events", []):
+                    eid = ev.get("id")
+                    if eid in vistos:
+                        continue
+                    comp = next(iter(ev.get("competitions", [])), {})
+                    if not comp.get("status", {}).get("type", {}).get("completed", False):
+                        continue
+                    comps = comp.get("competitors", [])
+                    if len(comps) < 2:
+                        continue
+                    j_propio = next((c for c in comps if str(c.get("id")) == str(player_id)), None)
+                    j_rival = next((c for c in comps if str(c.get("id")) != str(player_id)), None)
+                    if not j_propio or not j_rival:
+                        continue
+
+                    ls_p = j_propio.get("linescores", [])
+                    ls_r = j_rival.get("linescores", [])
+                    n_sets = max(len(ls_p), len(ls_r))
+                    # Solo partidos al mejor de 3 sets (descartamos Grand Slams masculinos a 5 sets si n_sets > 3)
+                    if n_sets < 2 or n_sets > 3:
+                        continue
+
+                    sets_ganados = sum(1 for a, b in zip(ls_p, ls_r) if float(a.get("value", 0)) > float(b.get("value", 0)))
+                    sets_perdidos = n_sets - sets_ganados
+                    superficie = comp.get("venue", {}).get("court", "") or ev.get("surface", {}).get("text", "Dura")
+                    if "clay" in str(superficie).lower():
+                        sup_limpia = "Arcilla"
+                    elif "grass" in str(superficie).lower():
+                        sup_limpia = "Césped"
+                    else:
+                        sup_limpia = "Dura"
+
+                    vistos.add(eid)
+                    rival_nom = j_rival.get("athlete", {}).get("shortName", j_rival.get("athlete", {}).get("displayName", "Rival"))
+                    filas.append({
+                        "Fecha": ev.get("date", "")[:10],
+                        "Rival": rival_nom,
+                        "Rival_ID": str(j_rival.get("id", "")),
+                        "Superficie": sup_limpia,
+                        "Sets_Total": n_sets,
+                        "Marcador_Sets": f"{sets_ganados}-{sets_perdidos}",
+                        "Es_3_Sets": 1 if n_sets == 3 else 0,
+                        "Es_2_Sets": 1 if n_sets == 2 else 0
+                    })
+            except Exception:
+                continue
+
+        df = pd.DataFrame(filas)
+        if not df.empty:
+            df = df.sort_values("Fecha", ascending=False).reset_index(drop=True)
+        return df
+
+    @st.cache_data(ttl=1800)
+    def buscar_cuota_sets_tenis(circuito, jug1, jug2, mercado_sets):
+        api_key = st.secrets.get("ODDS_API_KEY", "")
+        if not api_key:
+            return None, None
+        def norm(t):
+            return ''.join(c for c in unicodedata.normalize('NFD', str(t)) if unicodedata.category(c) != 'Mn').lower().strip()
+        ap1, ap2 = norm(jug1.split()[-1]), norm(jug2.split()[-1])
+        objetivo_name = "Over" if "3 Sets" in mercado_sets else "Under"
+        try:
+            dom_odds = "api." + "the-odds-api.com"
+            deportes = requests.get(f"https://{dom_odds}/v4/sports/", params={"apiKey": api_key}, timeout=8).json()
+            clave_torneo = next((d["key"] for d in deportes if f"tennis_{circuito}" in d.get("key", "")), None)
+            if not clave_torneo:
+                return None, None
+            eventos = requests.get(f"https://{dom_odds}/v4/sports/{clave_torneo}/odds/", params={"apiKey": api_key, "regions": "eu,uk,us", "markets": "h2h"}, timeout=10).json()
+            ev_id = None
+            for ev in eventos:
+                h_n, a_n = norm(ev.get("home_team", "")), norm(ev.get("away_team", ""))
+                if (ap1 in h_n or ap1 in a_n) and (ap2 in h_n or ap2 in a_n):
+                    ev_id = ev["id"]
+                    break
+            if not ev_id:
+                return None, None
+            datos_s = requests.get(
+                f"https://{dom_odds}/v4/sports/{clave_torneo}/events/{ev_id}/odds",
+                params={"apiKey": api_key, "regions": "eu,uk,us", "markets": "totals,alternate_totals", "oddsFormat": "decimal"},
+                timeout=10
+            ).json()
+            bms = sorted(datos_s.get("bookmakers", []), key=lambda b: 0 if "bet365" in b.get("key", "").lower() else 1)
+            for bm in bms:
+                for m in bm.get("markets", []):
+                    for out in m.get("outcomes", []):
+                        if out.get("name") == objetivo_name and float(out.get("point", 0)) == 2.5:
+                            return float(out.get("price")), bm.get("title", "Casa")
+        except Exception:
+            pass
+        return None, None
+
+    t_c1, t_c2, t_c3, t_c4 = st.columns([1.4, 2, 2, 1.8])
+    with t_c1:
+        circuito_sel = st.selectbox("Circuito:", ["ATP (Masculino)", "WTA (Femenino)"], key="circ_tenis")
+        cod_circ = "atp" if "ATP" in circuito_sel else "wta"
+
+    dict_tenis = obtener_ranking_tenis(cod_circ)
+    nombres_tenis = list(dict_tenis.keys())
+
+    with t_c2:
+        jug1_sel = st.selectbox("Tenista 1:", nombres_tenis, index=0, key="ten_j1") if nombres_tenis else st.selectbox("Tenista 1:", ["Sin datos"])
+    with t_c3:
+        jug2_sel = st.selectbox("Tenista 2:", nombres_tenis, index=1 if len(nombres_tenis) > 1 else 0, key="ten_j2") if nombres_tenis else st.selectbox("Tenista 2:", ["Sin datos"])
+    with t_c4:
+        mercado_tenis = st.selectbox("Pronóstico de Sets:", ["3 Sets (Over 2.5 Sets)", "2 Sets (Under 2.5 Sets)"], key="mkt_tenis")
+        if nombres_tenis and jug1_sel in dict_tenis and jug2_sel in dict_tenis:
+            info_j1 = dict_tenis[jug1_sel]
+            info_j2 = dict_tenis[jug2_sel]
+
+        with st.spinner("Analizando historial de sets, superficie, H2H y cuotas en vivo..."):
+            df_t1_all = obtener_historial_sets_tenis(cod_circ, info_j1["id"], anios_atras=3)
+            df_t2_all = obtener_historial_sets_tenis(cod_circ, info_j2["id"], anios_atras=3)
+            cuota_ten_vivo, casa_ten = buscar_cuota_sets_tenis(cod_circ, jug1_sel, jug2_sel, mercado_tenis)
+
+        th1, th2, th3 = st.columns([1, 4, 1])
+        with th1:
+            if info_j1["foto"]:
+                st.image(info_j1["foto"], width=90)
+        with th2:
+            st.markdown(f"<h3 style='text-align: center; margin-top: 10px;'>#{info_j1['rank']} {jug1_sel}  🆚  #{info_j2['rank']} {jug2_sel}</h3>", unsafe_allow_html=True)
+            st.markdown(f"<p style='text-align: center; color: #D4AF37;'>Mercado evaluado: {mercado_tenis}</p>", unsafe_allow_html=True)
+        with th3:
+            if info_j2["foto"]:
+                st.image(info_j2["foto"], width=90)
+
+        sup_filtro = st.selectbox("Filtrar historial por Superficie:", ["Todas", "Dura", "Arcilla", "Césped"], key="sup_tenis")
+
+        if df_t1_all.empty or df_t2_all.empty:
+            st.warning("No se encontraron partidos suficientes al mejor de 3 sets para uno de estos tenistas.")
+        else:
+            df_t1 = df_t1_all if sup_filtro == "Todas" else df_t1_all[df_t1_all["Superficie"] == sup_filtro]
+            df_t2 = df_t2_all if sup_filtro == "Todas" else df_t2_all[df_t2_all["Superficie"] == sup_filtro]
+
+            if df_t1.empty or df_t2.empty:
+                st.info(f"Uno de los jugadores no tiene partidos registrados en superficie {sup_filtro}. Cambia el filtro a 'Todas'.")
             else:
-                p_ten['Cuota_Jugador'] = 0.0
-                p_ten['Cuota_Rival'] = 0.0
+                col_objetivo = "Es_3_Sets" if "3 Sets" in mercado_tenis else "Es_2_Sets"
 
-            total_p = len(p_ten)
-            victorias = (p_ten['Resultado'] == 'Ganó').sum()
-            porc_vic = (victorias / total_p) * 100
-            porc_2s = (p_ten['Total_Sets'] == 2).mean() * 100
-            porc_3s = (p_ten['Total_Sets'] == 3).mean() * 100
-            
-            # Cuotas justas calculadas según su frecuencia histórica
-            cuota_justa_2s = round(100 / porc_2s, 2) if porc_2s > 0 else 0
-            cuota_justa_3s = round(100 / porc_3s, 2) if porc_3s > 0 else 0
-            
-            m1, m2, m3, m4 = st.columns(4)
-            m1.metric("Partidos (Bo3)", f"{total_p} ({victorias}G - {total_p - victorias}P)")
-            m2.metric("% Victorias", f"{porc_vic:.1f}%", delta=f"Cuota justa: {100/porc_vic:.2f}" if porc_vic > 0 else None)
-            m3.metric("% Partidos a 2 Sets", f"{porc_2s:.1f}%", delta=f"Cuota justa: {cuota_justa_2s}")
-            m4.metric("% Partidos a 3 Sets", f"{porc_3s:.1f}%", delta=f"Cuota justa: {cuota_justa_3s}")
-            
-            st.markdown("### 🏟️ Desglose por Superficie (Sets y Victorias)")
-            p_ten['Es_3_Sets'] = p_ten['Total_Sets'] == 3
-            p_ten['Es_Victoria'] = p_ten['Resultado'] == 'Ganó'
-            split_sup = p_ten.groupby('Surface').agg(
-                Partidos=('Total_Sets', 'count'),
-                Porc_Victorias=('Es_Victoria', lambda x: f"{x.mean()*100:.1f}%"),
-                Porc_2_Sets=('Es_3_Sets', lambda x: f"{(1 - x.mean())*100:.1f}%"),
-                Porc_3_Sets=('Es_3_Sets', lambda x: f"{x.mean()*100:.1f}%")
-            )
-            st.dataframe(split_sup, use_container_width=True)
-            
-            st.markdown("### 📋 Últimos 12 Partidos y Cuotas Históricas")
-            cols_ver = ['Date', 'Tournament', 'Surface', 'Winner', 'Loser', 'Total_Sets', 'Cuota_Jugador', 'Cuota_Rival']
-            cols_existentes = [c for c in cols_ver if c in p_ten.columns]
-            st.dataframe(p_ten[cols_existentes].tail(12), use_container_width=True, hide_index=True)
-            
-            st.markdown("### 🤖 Síntesis Estadística IA (Sets y Cuotas)")
-            prompt_ten = (
-                f"Actúa como analista estadístico objetivo de tenis. Resume en 4 puntos los datos de {tenista_sel} ({circuito} {anio_tenis}): "
-                f"{total_p} partidos al mejor de 3 sets, {porc_vic:.1f}% de victorias, {porc_2s:.1f}% resueltos en 2 sets (cuota justa {cuota_justa_2s} vs cuota ingresada {cuota_2_sets}) "
-                f"y {porc_3s:.1f}% resueltos en 3 sets (cuota justa {cuota_justa_3s} vs cuota ingresada {cuota_3_sets}).\n"
-                f"Desglose por superficie:\n{split_sup.to_string()}"
-            )
-            st.info(consultar_ia_segura(prompt_ten))
+                def tramos_tenis(df):
+                    return (
+                        df[col_objetivo].head(5).mean() * 100,
+                        df[col_objetivo].head(10).mean() * 100,
+                        df[col_objetivo].head(20).mean() * 100,
+                        df[col_objetivo].mean() * 100
+                    )
+
+                t5_1, t10_1, t20_1, ttemp_1 = tramos_tenis(df_t1)
+                t5_2, t10_2, t20_2, ttemp_2 = tramos_tenis(df_t2)
+
+                c5_t = (t5_1 + t5_2) / 2
+                c10_t = (t10_1 + t10_2) / 2
+                c20_t = (t20_1 + t20_2) / 2
+                ctemp_t = (ttemp_1 + ttemp_2) / 2
+
+                # Enfrentamientos directos (H2H) filtrando por Rival_ID
+                df_h2h_t = df_t1_all[df_t1_all["Rival_ID"] == str(info_j2["id"])].copy()
+                tiene_h2h_t = not df_h2h_t.empty
+                h2h_t5 = df_h2h_t[col_objetivo].head(5).mean() * 100 if tiene_h2h_t else c10_t
+                h2h_t10 = df_h2h_t[col_objetivo].head(10).mean() * 100 if tiene_h2h_t else c10_t
+
+                prob_pond_t = (0.35 * c5_t) + (0.25 * c10_t) + (0.15 * c20_t) + (0.10 * ctemp_t) + (0.15 * h2h_t5)
+                cuota_justa_t = round(100 / prob_pond_t, 2) if prob_pond_t > 0 else 0
+
+                tq1, tq2, tq3, tq4 = st.columns(4)
+                with tq1:
+                    val_def_t = 2.25 if "3 Sets" in mercado_tenis else 1.60
+                    cuota_ten_final = st.number_input(
+                        f"Cuota {casa_ten} (En vivo):" if cuota_ten_vivo else "Cuota Casa (Manual):",
+                        min_value=1.05, max_value=12.0,
+                        value=float(cuota_ten_vivo) if cuota_ten_vivo else val_def_t,
+                        step=0.05, key=f"cuota_t_{jug1_sel}_{jug2_sel}_{mercado_tenis}"
+                    )
+                with tq2:
+                    st.metric("Prob. Implícita Casa", f"{100 / cuota_ten_final:.1f}%", delta=f"Cuota: {cuota_ten_final:.2f}")
+                with tq3:
+                    st.metric("Prob. Ponderada (+H2H)", f"{prob_pond_t:.1f}%", delta=f"Superficie: {sup_filtro}")
+                with tq4:
+                    dif_t = round(cuota_ten_final - cuota_justa_t, 2) if cuota_justa_t > 0 else 0
+                    st.metric("Cuota Justa Ponderada", f"{cuota_justa_t:.2f}" if cuota_justa_t else "-", delta=f"{dif_t:+.2f} vs Casa")
+
+                st.markdown(f"##### 📊 Frecuencia de {mercado_tenis} por Tramo")
+                df_tramos_t = pd.DataFrame([
+                    {"Tramo Evaluado": "Últimos 5 Partidos (L5)", jug1_sel: f"{t5_1:.0f}%", jug2_sel: f"{t5_2:.0f}%", "Probabilidad Combinada": f"{c5_t:.1f}%"},
+                    {"Tramo Evaluado": "Últimos 10 Partidos (L10)", jug1_sel: f"{t10_1:.0f}%", jug2_sel: f"{t10_2:.0f}%", "Probabilidad Combinada": f"{c10_t:.1f}%"},
+                    {"Tramo Evaluado": "Últimos 20 Partidos (L20)", jug1_sel: f"{t20_1:.0f}%", jug2_sel: f"{t20_2:.0f}%", "Probabilidad Combinada": f"{c20_t:.1f}%"},
+                    {"Tramo Evaluado": "Muestra Completa", jug1_sel: f"{ttemp_1:.0f}%", jug2_sel: f"{ttemp_2:.0f}%", "Probabilidad Combinada": f"{ctemp_t:.1f}%"},
+                    {"Tramo Evaluado": "Enfrentamientos Directos (H2H)", jug1_sel: f"{h2h_t5:.0f}%" if tiene_h2h_t else "-", jug2_sel: f"{h2h_t5:.0f}%" if tiene_h2h_t else "-", "Probabilidad Combinada": f"{h2h_t5:.1f}%" if tiene_h2h_t else "Sin H2H"}
+                ])
+                st.dataframe(df_tramos_t, use_container_width=True, hide_index=True)
+
+                tg1, tg2 = st.columns(2)
+                for col_tg, df_tg, nom_tg in [(tg1, df_t1.head(10).iloc[::-1], jug1_sel), (tg2, df_t2.head(10).iloc[::-1], jug2_sel)]:
+                    with col_tg:
+                        colores_tg = ['#00E676' if v == 1 else '#FF5252' for v in df_tg[col_objetivo]]
+                        etq_tg = [f"{r['Fecha'][5:]}<br>{r['Rival']}<br>({r['Marcador_Sets']})" for _, r in df_tg.iterrows()]
+                        fig_tg = go.Figure()
+                        fig_tg.add_trace(go.Bar(
+                            x=etq_tg, y=df_tg["Sets_Total"], marker_color=colores_tg,
+                            text=df_tg["Sets_Total"], textposition='inside', textfont=dict(color='white', size=14, family='Arial Black')
+                        ))
+                        fig_tg.add_hline(y=2.5, line_dash="dash", line_color="#D4AF37", line_width=2)
+                        fig_tg.update_layout(
+                            title=f"Últimos 10 Partidos (Sets): {nom_tg}",
+                            template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+                            height=300, margin=dict(l=10, r=10, t=40, b=40), yaxis=dict(dtick=1, range=[0, 3.5])
+                        )
+                        st.plotly_chart(fig_tg, use_container_width=True)
+
+                st.markdown("##### 🤝 Enfrentamientos Directos (H2H) — Duración en Sets")
+                if not tiene_h2h_t:
+                    st.info("No se registran enfrentamientos directos recientes al mejor de 3 sets entre ambos tenistas.")
+                else:
+                    thc1, thc2, thc3 = st.columns(3)
+                    thc1.metric("H2H Últimos 5", f"{h2h_t5:.0f}%", delta=f"{int(df_h2h_t[col_objetivo].head(5).sum())} de {min(5, len(df_h2h_t))} cruces")
+                    thc2.metric(f"H2H Total ({len(df_h2h_t)})", f"{h2h_t10:.0f}%", delta=f"{int(df_h2h_t[col_objetivo].sum())} de {len(df_h2h_t)} cruces")
+                    thc3.metric("Prom. Sets (H2H)", f"{df_h2h_t['Sets_Total'].mean():.2f}")
+
+                st.markdown("### 🤖 Evaluación Estadística con IA (Tenis 2 vs. 3 Sets)")
+                if st.button("Evaluar Probabilidad de Sets con IA", type="primary", key="btn_ia_tenis"):
+                    with st.spinner("Analizando perfil de servicio, superficie y desgaste a 3 sets..."):
+                        txt_h2h_t = f"H2H={h2h_t5:.0f}% ({len(df_h2h_t)} cruces)" if tiene_h2h_t else "Sin cruces H2H previos"
+                        prompt_t = (
+                            f"Actúa como analista cuantitativo de tenis de LR Sports Analytics. Evalúa objetivamente el partido "
+                            f"{jug1_sel} vs {jug2_sel} ({circuito_sel}, superficie {sup_filtro}) para el mercado {mercado_tenis}. "
+                            f"Datos: Cuota Casa = {cuota_ten_final:.2f} (Prob. implícita {100/cuota_ten_final:.1f}%). "
+                            f"Probabilidad Ponderada (+H2H) = {prob_pond_t:.1f}% (Cuota Justa = {cuota_justa_t:.2f}). "
+                            f"{jug1_sel}: L5={t5_1:.0f}%, L10={t10_1:.0f}%, L20={t20_1:.0f}%, Total={ttemp_1:.0f}%. "
+                            f"{jug2_sel}: L5={t5_2:.0f}%, L10={t10_2:.0f}%, L20={t20_2:.0f}%, Total={ttemp_2:.0f}%. "
+                            f"Enfrentamientos Directos: {txt_h2h_t}. "
+                            f"Resume en 3 puntos breves: 1) Probabilidad Estimada Ajustada (%) frente a la cuota publicada, "
+                            f"2) Factores tácticos y de superficie que favorecen 2 o 3 sets, 3) Riesgos o varianza a considerar."
+                        )
+                        st.info(consultar_ia_segura(prompt_t))
+
+
+
 with tab_vivo:
     st.subheader("⚡ Partidos del Día y Líneas en Vivo (The Odds API)")
     

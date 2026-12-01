@@ -826,8 +826,6 @@ with tab_tenis:
         def norm(t):
             return ''.join(c for c in unicodedata.normalize('NFD', str(t)) if unicodedata.category(c) != 'Mn').lower().strip()
 
-        repo = "tennis_atp" if circuito == "atp" else "tennis_wta"
-        prefijo = "atp_matches" if circuito == "atp" else "wta_matches"
         anio_actual = datetime.date.today().year
         anios = [anio_actual - i for i in range(anios_atras)]
         nombre_norm = norm(nombre_jugador)
@@ -835,22 +833,42 @@ with tab_tenis:
 
         dfs = []
         for anio in anios:
-            url_csv = f"https://githubusercontent.com{repo}/master/{prefijo}_{anio}.csv"
-            try:
-                df_y = pd.read_csv(url_csv, usecols=["tourney_date", "surface", "best_of", "winner_name", "loser_name", "score"])
-                dfs.append(df_y)
-            except Exception:
-                continue
+            # Fuente 1: Tennismylife (actualizado con torneos recientes ATP)
+            urls_posibles = []
+            if circuito == "atp":
+                urls_posibles.append(f"https://githubusercontent.com{anio}.csv")
+                urls_posibles.append(f"https://githubusercontent.com_{anio}.csv")
+            else:
+                urls_posibles.append(f"https://githubusercontent.com_{anio}.csv")
+
+            for url_csv in urls_posibles:
+                try:
+                    df_y = pd.read_csv(url_csv, usecols=["tourney_date", "surface", "best_of", "winner_name", "loser_name", "score"])
+                    dfs.append(df_y)
+                    break
+                except Exception:
+                    continue
+
+        # Si WTA no tiene CSV del año en curso, agregamos también 2024 y 2023 de respaldo
+        if not dfs or (circuito == "wta" and len(dfs) < 2):
+            repo = "tennis_atp" if circuito == "atp" else "tennis_wta"
+            pref = "atp_matches" if circuito == "atp" else "wta_matches"
+            for anio_resp in (2024, 2023):
+                try:
+                    df_r = pd.read_csv(f"https://githubusercontent.com{repo}/master/{pref}_{anio_resp}.csv", usecols=["tourney_date", "surface", "best_of", "winner_name", "loser_name", "score"])
+                    dfs.append(df_r)
+                except Exception:
+                    continue
 
         if not dfs:
             return pd.DataFrame()
 
-        df_all = pd.concat(dfs, ignore_index=True)
-        # Filtramos partidos al mejor de 3 sets donde participó el tenista
-        df_all = df_all[df_all["best_of"] == 3].copy()
+        df_all = pd.concat(dfs, ignore_index=True).drop_duplicates(subset=["tourney_date", "winner_name", "loser_name", "score"])
+        df_all = df_all[pd.to_numeric(df_all["best_of"], errors="coerce") == 3].copy()
+
         mask_jug = (
-            df_all["winner_name"].apply(lambda x: norm(x) == nombre_norm or (apellido_norm and apellido_norm in norm(x))) |
-            df_all["loser_name"].apply(lambda x: norm(x) == nombre_norm or (apellido_norm and apellido_norm in norm(x)))
+            df_all["winner_name"].apply(lambda x: norm(x) == nombre_norm or (len(apellido_norm) > 3 and apellido_norm in norm(x))) |
+            df_all["loser_name"].apply(lambda x: norm(x) == nombre_norm or (len(apellido_norm) > 3 and apellido_norm in norm(x)))
         )
         df_jug = df_all[mask_jug].copy()
 
@@ -858,17 +876,17 @@ with tab_tenis:
         sup_map = {"Hard": "Dura", "Clay": "Arcilla", "Grass": "Césped", "Carpet": "Dura"}
         for _, r in df_jug.iterrows():
             score_txt = str(r.get("score", "")).strip()
-            if not score_txt or "W/O" in score_txt or "RET" in score_txt or "DEF" in score_txt:
+            if not score_txt or any(k in score_txt for k in ["W/O", "RET", "DEF", "ABD"]):
                 continue
             sets_lista = [s for s in score_txt.split() if "-" in s]
             n_sets = len(sets_lista)
             if n_sets < 2 or n_sets > 3:
                 continue
 
-            gano = (norm(r["winner_name"]) == nombre_norm) or (apellido_norm and apellido_norm in norm(r["winner_name"]))
-            rival_full = r["loser_name"] if gano else r["winner_name"]
+            gano = (norm(r["winner_name"]) == nombre_norm) or (len(apellido_norm) > 3 and apellido_norm in norm(r["winner_name"]))
+            rival_full = str(r["loser_name"] if gano else r["winner_name"])
             marcador_sets = f"2-{n_sets - 2}" if gano else f"{n_sets - 2}-2"
-            fecha_str = str(r["tourney_date"])
+            fecha_str = str(r["tourney_date"]).split(".")
             fecha_fmt = f"{fecha_str[:4]}-{fecha_str[4:6]}-{fecha_str[6:8]}" if len(fecha_str) == 8 else fecha_str
 
             filas.append({
@@ -886,7 +904,6 @@ with tab_tenis:
         if not df_res.empty:
             df_res = df_res.sort_values("Fecha", ascending=False).reset_index(drop=True)
         return df_res
-
     
     @st.cache_data(ttl=1800)
     def buscar_cuota_sets_tenis(circuito, jug1, jug2, mercado_sets):
@@ -941,9 +958,10 @@ with tab_tenis:
         jug2_sel = st.selectbox("Tenista 2:", nombres_tenis, index=1 if len(nombres_tenis) > 1 else 0, key="ten_j2") if nombres_tenis else st.selectbox("Tenista 2:", ["Sin datos"])
     with t_c4:
         mercado_tenis = st.selectbox("Pronóstico de Sets:", ["3 Sets (Over 2.5 Sets)", "2 Sets (Under 2.5 Sets)"], key="mkt_tenis")
-        if nombres_tenis and jug1_sel in dict_tenis and jug2_sel in dict_tenis:
-            info_j1 = dict_tenis[jug1_sel]
-            info_j2 = dict_tenis[jug2_sel]
+    
+    if nombres_tenis and jug1_sel in dict_tenis and jug2_sel in dict_tenis:
+        info_j1 = dict_tenis[jug1_sel]
+        info_j2 = dict_tenis[jug2_sel]
 
         with st.spinner("Analizando historial de sets, superficie, H2H y cuotas en vivo..."):
             df_t1_all = obtener_historial_sets_tenis(cod_circ, jug1_sel, anios_atras=3)

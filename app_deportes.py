@@ -1475,43 +1475,52 @@ with tab_vivo:
                         api_key_s = st.secrets.get("ODDS_API_KEY", "")
                         dom_odds_s = "api." + "the-odds-api.com"
                         oportunidades_nba = []
+                        partes_ev = [p.strip() for p in partido_scan_sel.split(" vs ")]
+                        eq_a_busq = partes_ev[0].lower() if partes_ev else ""
+                        eq_b_busq = partes_ev[-1].lower() if len(partes_ev) > 1 else ""
 
-                        try:
-                            evs_nba = requests.get(f"https://{dom_odds_s}/v4/sports/basketball_nba/odds/", params={"apiKey": api_key_s, "regions": "us,eu", "markets": "h2h"}, timeout=10).json()
-                            ev_match_id = next((e["id"] for e in evs_nba if f"{e.get('home_team')} vs {e.get('away_team')}" == partido_scan_sel), None)
+                        # 1. Consulta en vivo a The Odds API (coincidencia flexible sin importar orden Local/Visita)
+                        if api_key_s:
+                            try:
+                                evs_nba = requests.get(f"https://{dom_odds_s}/v4/sports/basketball_nba/odds/", params={"apiKey": api_key_s, "regions": "us,uk,eu", "markets": "h2h"}, timeout=10).json()
+                                ev_match_id = None
+                                if isinstance(evs_nba, list):
+                                    for e in evs_nba:
+                                        h_l = e.get("home_team", "").lower()
+                                        a_l = e.get("away_team", "").lower()
+                                        if (eq_a_busq in h_l or eq_a_busq in a_l) and (eq_b_busq in h_l or eq_b_busq in a_l):
+                                            ev_match_id = e["id"]
+                                            break
 
-                            if ev_match_id:
-                                props_ev = requests.get(
-                                    f"https://{dom_odds_s}/v4/sports/basketball_nba/events/{ev_match_id}/odds",
-                                    params={"apiKey": api_key_s, "regions": "us,eu", "markets": "player_points,player_rebounds,player_assists", "oddsFormat": "decimal"},
-                                    timeout=12
-                                ).json()
+                                if ev_match_id:
+                                    props_ev = requests.get(
+                                        f"https://{dom_odds_s}/v4/sports/basketball_nba/events/{ev_match_id}/odds",
+                                        params={"apiKey": api_key_s, "regions": "us,uk,eu", "markets": "player_points,player_rebounds,player_assists", "oddsFormat": "decimal"},
+                                        timeout=12
+                                    ).json()
 
-                                mapa_mkt_esp = {"player_points": ("Puntos", "PTS"), "player_rebounds": ("Rebotes", "REB"), "player_assists": ("Asistencias", "AST")}
-                                bms_p = sorted(props_ev.get("bookmakers", []), key=lambda b: 0 if "bet365" in b.get("key", "").lower() else 1)
+                                    mapa_mkt_esp = {"player_points": ("Puntos", "PTS"), "player_rebounds": ("Rebotes", "REB"), "player_assists": ("Asistencias", "AST")}
+                                    bms_p = sorted(props_ev.get("bookmakers", []), key=lambda b: 0 if "bet365" in b.get("key", "").lower() else 1)
 
-                                vistos_prop = set()
-                                for bm in bms_p:
-                                    for m in bm.get("markets", []):
-                                        m_key = m.get("key")
-                                        if m_key not in mapa_mkt_esp:
-                                            continue
-                                        nom_mkt, col_stat = mapa_mkt_esp[m_key]
-                                        for out in m.get("outcomes", []):
-                                            if out.get("name") != "Over":
+                                    vistos_prop = set()
+                                    for bm in bms_p:
+                                        for m in bm.get("markets", []):
+                                            m_key = m.get("key")
+                                            if m_key not in mapa_mkt_esp:
                                                 continue
-                                            jug_nom = out.get("description", "")
-                                            clave_p = (jug_nom, m_key)
-                                            if not jug_nom or clave_p in vistos_prop:
-                                                continue
-                                            vistos_prop.add(clave_p)
+                                            nom_mkt, col_stat = mapa_mkt_esp[m_key]
+                                            for out in m.get("outcomes", []):
+                                                if out.get("name") != "Over":
+                                                    continue
+                                                jug_nom = out.get("description", "")
+                                                clave_p = (jug_nom, m_key)
+                                                if not jug_nom or clave_p in vistos_prop:
+                                                    continue
+                                                vistos_prop.add(clave_p)
 
-                                            linea_p = float(out.get("point", 0))
-                                            cuota_p = float(out.get("price", 0))
-                                            prob_imp_p = round(100 / cuota_p, 1) if cuota_p > 0 else 0
+                                                linea_p = float(out.get("point", 0))
+                                                cuota_p = float(out.get("price", 0))
 
-                                            # Consultamos el historial real del jugador usando la función ya existente de NBA
-                                            try:
                                                 df_j_scan = obtener_historial_nba(jug_nom)
                                                 if not df_j_scan.empty and col_stat in df_j_scan.columns:
                                                     p5_j = (df_j_scan[col_stat].head(5) > linea_p).mean() * 100
@@ -1533,33 +1542,46 @@ with tab_vivo:
                                                         "L5 (%)": round(p5_j, 0),
                                                         "L10 (%)": round(p10_j, 0)
                                                     })
-                                            except Exception:
-                                                continue
-                        except Exception as e_scan:
-                            st.error(f"Error al escanear jugadores: {e_scan}")
+                            except Exception:
+                                pass
 
-                                                # Respaldo gratuito e ilimitado desde ESPN si The Odds API no devolvió props
+                        # 2. Respaldo gratuito e ilimitado en ESPN si aún no abren props o no hay créditos
                         if not oportunidades_nba:
                             try:
                                 dom_e = "site.api." + "espn.com"
                                 teams_resp = requests.get(f"https://{dom_e}/apis/site/v2/sports/basketball/nba/teams", timeout=8).json()
+                                primer_sp = next(iter(teams_resp.get("sports", [])), {})
+                                primera_lg = next(iter(primer_sp.get("leagues", [])), {})
                                 mapa_t_ids = {}
-                                for item in next(iter(teams_resp.get("sports", [])), {}).get("leagues", [{}]).get("teams", []):
+                                for item in primera_lg.get("teams", []):
                                     tm = item.get("team", {})
-                                    mapa_t_ids[tm.get("displayName", "")] = tm.get("id")
+                                    mapa_t_ids[tm.get("displayName", "").lower()] = tm.get("id")
 
-                                partes_ev = partido_scan_sel.split(" vs ")
-                                ids_encuentro = [mapa_t_ids.get(eq.strip()) for eq in partes_ev if mapa_t_ids.get(eq.strip())]
+                                ids_encuentro = []
+                                for nom_eq_busq in (eq_a_busq, eq_b_busq):
+                                    tid_f = next((v for k, v in mapa_t_ids.items() if nom_eq_busq and (nom_eq_busq in k or k in nom_eq_busq)), None)
+                                    if tid_f:
+                                        ids_encuentro.append(tid_f)
 
                                 for tid in ids_encuentro:
                                     ros = requests.get(f"https://{dom_e}/apis/site/v2/sports/basketball/nba/teams/{tid}/roster", timeout=8).json()
-                                    for atl in ros.get("athletes", [])[:7]:
+                                    atletas = ros.get("athletes", [])
+                                    lista_jugs = []
+                                    for elem in atletas:
+                                        if "items" in elem:
+                                            lista_jugs.extend(elem["items"])
+                                        else:
+                                            lista_jugs.append(elem)
+
+                                    for atl in lista_jugs[:8]:
                                         j_nom = atl.get("displayName", "")
+                                        if not j_nom:
+                                            continue
                                         df_j_esp = obtener_historial_nba(j_nom)
                                         if not df_j_esp.empty and len(df_j_esp) >= 5:
                                             for m_esp, c_esp in [("Puntos", "PTS"), ("Rebotes", "REB"), ("Asistencias", "AST")]:
                                                 prom_10 = df_j_esp[c_esp].head(10).mean()
-                                                if prom_10 < 5.0:
+                                                if prom_10 < 5.5:
                                                     continue
                                                 linea_ref = round(prom_10 * 2) / 2 - 0.5
                                                 p5 = (df_j_esp[c_esp].head(5) > linea_ref).mean() * 100
@@ -1583,7 +1605,7 @@ with tab_vivo:
                                 pass
 
                         if not oportunidades_nba:
-                            st.info("No se pudieron cargar estadísticas individuales para este encuentro.")
+                            st.info("No se encontraron líneas disponibles para este partido en este momento.")
                         else:
                             df_op_nba = pd.DataFrame(oportunidades_nba)
                             df_op_nba = df_op_nba.sort_values(by=["Prob. Ponderada (%)", "Diferencia"], ascending=[False, False]).reset_index(drop=True)

@@ -993,156 +993,156 @@ with tab_tenis:
             "Grand Slam: 5 Sets (Over 4.5 Sets)"
         ]
         mercado_tenis = st.selectbox("Pronóstico / Mercado:", opciones_mkt_tenis, key="mkt_tenis")
-        if nombres_tenis and jug1_sel in dict_tenis and jug2_sel in dict_tenis:
-            info_j1 = dict_tenis[jug1_sel]
-            info_j2 = dict_tenis[jug2_sel]
+    if nombres_tenis and jug1_sel in dict_tenis and jug2_sel in dict_tenis:
+        info_j1 = dict_tenis[jug1_sel]
+        info_j2 = dict_tenis[jug2_sel]
 
-        with st.spinner("Analizando historial de sets, Grand Slams, victorias, H2H y cuotas..."):
-            df_t1_all = obtener_historial_tenis_completo(cod_circ, jug1_sel)
-            df_t2_all = obtener_historial_tenis_completo(cod_circ, jug2_sel)
-            cuota_ten_vivo, casa_ten = buscar_cuota_tenis_v2(cod_circ, jug1_sel, jug2_sel, mercado_tenis)
+    with st.spinner("Analizando historial de sets, Grand Slams, victorias, H2H y cuotas..."):
+        df_t1_all = obtener_historial_tenis_completo(cod_circ, jug1_sel)
+        df_t2_all = obtener_historial_tenis_completo(cod_circ, jug2_sel)
+        cuota_ten_vivo, casa_ten = buscar_cuota_tenis_v2(cod_circ, jug1_sel, jug2_sel, mercado_tenis)
 
-        th1, th2, th3 = st.columns(3)
-        with th1:
-            if info_j1["foto"]:
-                st.image(info_j1["foto"], width=90)
-        with th2:
-            st.markdown(f"<h3 style='text-align: center; margin-top: 10px;'>#{info_j1['rank']} {jug1_sel}  🆚  #{info_j2['rank']} {jug2_sel}</h3>", unsafe_allow_html=True)
-            st.markdown(f"<p style='text-align: center; color: #D4AF37;'>Mercado evaluado: {mercado_tenis}</p>", unsafe_allow_html=True)
-        with th3:
-            if info_j2["foto"]:
-                st.image(info_j2["foto"], width=90)
+    th1, th2, th3 = st.columns(3)
+    with th1:
+        if info_j1["foto"]:
+            st.image(info_j1["foto"], width=90)
+    with th2:
+        st.markdown(f"<h3 style='text-align: center; margin-top: 10px;'>#{info_j1['rank']} {jug1_sel}  🆚  #{info_j2['rank']} {jug2_sel}</h3>", unsafe_allow_html=True)
+        st.markdown(f"<p style='text-align: center; color: #D4AF37;'>Mercado evaluado: {mercado_tenis}</p>", unsafe_allow_html=True)
+    with th3:
+        if info_j2["foto"]:
+            st.image(info_j2["foto"], width=90)
 
-        sup_filtro = st.selectbox("Filtrar historial por Superficie:", ["Todas", "Dura", "Arcilla", "Césped"], key="sup_tenis")
+    sup_filtro = st.selectbox("Filtrar historial por Superficie:", ["Todas", "Dura", "Arcilla", "Césped"], key="sup_tenis")
 
-        if df_t1_all.empty or df_t2_all.empty:
-            st.warning("No se encontraron partidos suficientes para uno de estos tenistas.")
+    if df_t1_all.empty or df_t2_all.empty:
+        st.warning("No se encontraron partidos suficientes para uno de estos tenistas.")
+    else:
+        df_t1 = df_t1_all if sup_filtro == "Todas" else df_t1_all[df_t1_all["Superficie"] == sup_filtro]
+        df_t2 = df_t2_all if sup_filtro == "Todas" else df_t2_all[df_t2_all["Superficie"] == sup_filtro]
+
+        if df_t1.empty or df_t2.empty:
+            st.info(f"Uno de los jugadores no tiene partidos registrados en superficie {sup_filtro}. Cambia el filtro a 'Todas'.")
         else:
-            df_t1 = df_t1_all if sup_filtro == "Todas" else df_t1_all[df_t1_all["Superficie"] == sup_filtro]
-            df_t2 = df_t2_all if sup_filtro == "Todas" else df_t2_all[df_t2_all["Superficie"] == sup_filtro]
-
-            if df_t1.empty or df_t2.empty:
-                st.info(f"Uno de los jugadores no tiene partidos registrados en superficie {sup_filtro}. Cambia el filtro a 'Todas'.")
+            es_mkt_ganador = "Ganador" in mercado_tenis
+            if "Ganador: Tenista 1" in mercado_tenis:
+                col_j1, col_j2 = "Gano", "Perdio"
+            elif "Ganador: Tenista 2" in mercado_tenis:
+                col_j1, col_j2 = "Perdio", "Gano"
+            elif "2 Sets" in mercado_tenis:
+                col_j1 = col_j2 = "Es_2_Sets"
+            elif "3 Sets" in mercado_tenis:
+                col_j1 = col_j2 = "Es_3_Sets"
+            elif "4 o 5 Sets" in mercado_tenis:
+                col_j1 = col_j2 = "Es_4_Mas_Sets"
             else:
-                es_mkt_ganador = "Ganador" in mercado_tenis
-                if "Ganador: Tenista 1" in mercado_tenis:
-                    col_j1, col_j2 = "Gano", "Perdio"
-                elif "Ganador: Tenista 2" in mercado_tenis:
-                    col_j1, col_j2 = "Perdio", "Gano"
-                elif "2 Sets" in mercado_tenis:
-                    col_j1 = col_j2 = "Es_2_Sets"
-                elif "3 Sets" in mercado_tenis:
-                    col_j1 = col_j2 = "Es_3_Sets"
-                elif "4 o 5 Sets" in mercado_tenis:
-                    col_j1 = col_j2 = "Es_4_Mas_Sets"
-                else:
-                    col_j1 = col_j2 = "Es_5_Sets"
+                col_j1 = col_j2 = "Es_5_Sets"
 
-                def tramos_tenis_col(df, col_name):
-                    return (
-                        df[col_name].head(5).mean() * 100,
-                        df[col_name].head(10).mean() * 100,
-                        df[col_name].head(20).mean() * 100,
-                        df[col_name].mean() * 100
+            def tramos_tenis_col(df, col_name):
+                return (
+                    df[col_name].head(5).mean() * 100,
+                    df[col_name].head(10).mean() * 100,
+                    df[col_name].head(20).mean() * 100,
+                    df[col_name].mean() * 100
+                )
+
+            t5_1, t10_1, t20_1, ttemp_1 = tramos_tenis_col(df_t1, col_j1)
+            t5_2, t10_2, t20_2, ttemp_2 = tramos_tenis_col(df_t2, col_j2)
+
+            c5_t = (t5_1 + t5_2) / 2
+            c10_t = (t10_1 + t10_2) / 2
+            c20_t = (t20_1 + t20_2) / 2
+            ctemp_t = (ttemp_1 + ttemp_2) / 2
+
+            ap_j2_norm = ''.join(c for c in unicodedata.normalize('NFD', jug2_sel.split()[-1]) if unicodedata.category(c) != 'Mn').lower()
+            df_h2h_t = df_t1_all[df_t1_all["Rival_Norm"].str.contains(ap_j2_norm, na=False)].copy()
+            tiene_h2h_t = not df_h2h_t.empty
+            h2h_t5 = df_h2h_t[col_j1].head(5).mean() * 100 if tiene_h2h_t else c10_t
+            h2h_t10 = df_h2h_t[col_j1].head(10).mean() * 100 if tiene_h2h_t else c10_t
+
+            prob_pond_t = (0.35 * c5_t) + (0.25 * c10_t) + (0.15 * c20_t) + (0.10 * ctemp_t) + (0.15 * h2h_t5)
+            cuota_justa_t = round(100 / prob_pond_t, 2) if prob_pond_t > 0 else 0
+
+            tq1, tq2, tq3, tq4 = st.columns(4)
+            with tq1:
+                val_def_t = 1.85 if es_mkt_ganador else (2.25 if "3 Sets" in mercado_tenis else (3.50 if "5 Sets (Over 4.5)" in mercado_tenis else 1.65))
+                cuota_ten_final = st.number_input(
+                    f"Cuota {casa_ten} (En vivo):" if cuota_ten_vivo else "Cuota Casa (Manual):",
+                    min_value=1.05, max_value=15.0,
+                    value=float(cuota_ten_vivo) if cuota_ten_vivo else val_def_t,
+                    step=0.05, key=f"cuota_t_{jug1_sel}_{jug2_sel}_{mercado_tenis}"
+                )
+            with tq2:
+                st.metric("Prob. Implícita Casa", f"{100 / cuota_ten_final:.1f}%", delta=f"Cuota: {cuota_ten_final:.2f}")
+            with tq3:
+                st.metric("Prob. Ponderada (+H2H)", f"{prob_pond_t:.1f}%", delta=f"Superficie: {sup_filtro}")
+            with tq4:
+                dif_t = round(cuota_ten_final - cuota_justa_t, 2) if cuota_justa_t > 0 else 0
+                st.metric("Cuota Justa Ponderada", f"{cuota_justa_t:.2f}" if cuota_justa_t else "-", delta=f"{dif_t:+.2f} vs Casa")
+
+            st.markdown(f"##### 📊 Frecuencia Estadística ({mercado_tenis}) por Tramo")
+            df_tramos_t = pd.DataFrame([
+                {"Tramo Evaluado": "Últimos 5 Partidos (L5)", jug1_sel: f"{t5_1:.0f}%", jug2_sel: f"{t5_2:.0f}%", "Probabilidad Combinada": f"{c5_t:.1f}%"},
+                {"Tramo Evaluado": "Últimos 10 Partidos (L10)", jug1_sel: f"{t10_1:.0f}%", jug2_sel: f"{t10_2:.0f}%", "Probabilidad Combinada": f"{c10_t:.1f}%"},
+                {"Tramo Evaluado": "Últimos 20 Partidos (L20)", jug1_sel: f"{t20_1:.0f}%", jug2_sel: f"{t20_2:.0f}%", "Probabilidad Combinada": f"{c20_t:.1f}%"},
+                {"Tramo Evaluado": "Muestra Completa", jug1_sel: f"{ttemp_1:.0f}%", jug2_sel: f"{ttemp_2:.0f}%", "Probabilidad Combinada": f"{ctemp_t:.1f}%"},
+                {"Tramo Evaluado": "Enfrentamientos Directos (H2H)", jug1_sel: f"{h2h_t5:.0f}%" if tiene_h2h_t else "-", jug2_sel: f"{h2h_t5:.0f}%" if tiene_h2h_t else "-", "Probabilidad Combinada": f"{h2h_t5:.1f}%" if tiene_h2h_t else "Sin H2H"}
+            ])
+            st.dataframe(df_tramos_t, use_container_width=True, hide_index=True)
+
+            tg1, tg2 = st.columns(2)
+            for col_tg, df_tg, nom_tg, col_ev in [
+                (tg1, df_t1.head(10).iloc[::-1], jug1_sel, col_j1),
+                (tg2, df_t2.head(10).iloc[::-1], jug2_sel, col_j2)
+            ]:
+                with col_tg:
+                    colores_tg = ['#00E676' if v == 1 else '#FF5252' for v in df_tg[col_ev]]
+                    etq_tg = [f"{r['Fecha'][5:]}<br>{r['Rival'][:8]}<br>({r['Marcador_Sets']})" for _, r in df_tg.iterrows()]
+                    y_vals = df_tg["Gano"] if es_mkt_ganador else df_tg["Sets_Total"]
+                    y_txt = ["G" if g == 1 else "P" for g in df_tg["Gano"]] if es_mkt_ganador else df_tg["Sets_Total"]
+                    y_rango = [0, 1.3] if es_mkt_ganador else [0, 5.5]
+                    linea_ref = 0.5 if es_mkt_ganador else (2.5 if ("2 Sets" in mercado_tenis or "3 Sets" in mercado_tenis) else (3.5 if "4 o 5 Sets" in mercado_tenis else 4.5))
+
+                    fig_tg = go.Figure()
+                    fig_tg.add_trace(go.Bar(
+                        x=etq_tg, y=y_vals, marker_color=colores_tg,
+                        text=y_txt, textposition='inside', textfont=dict(color='white', size=14, family='Arial Black')
+                    ))
+                    fig_tg.add_hline(y=linea_ref, line_dash="dash", line_color="#D4AF37", line_width=2)
+                    fig_tg.update_layout(
+                        title=f"Últimos 10 Partidos ({'Victorias' if es_mkt_ganador else 'Sets'}): {nom_tg}",
+                        template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+                        height=300, margin=dict(l=10, r=10, t=40, b=45),
+                        xaxis=dict(tickangle=0, tickfont=dict(size=10)),
+                        yaxis=dict(dtick=1, range=y_rango)
                     )
+                    st.plotly_chart(fig_tg, use_container_width=True)
 
-                t5_1, t10_1, t20_1, ttemp_1 = tramos_tenis_col(df_t1, col_j1)
-                t5_2, t10_2, t20_2, ttemp_2 = tramos_tenis_col(df_t2, col_j2)
+            st.markdown("##### 🤝 Enfrentamientos Directos (H2H)")
+            if not tiene_h2h_t:
+                st.info("No se registran enfrentamientos directos recientes entre ambos tenistas.")
+            else:
+                thc1, thc2, thc3 = st.columns(3)
+                thc1.metric("H2H Últimos 5", f"{h2h_t5:.0f}%", delta=f"{int(df_h2h_t[col_j1].head(5).sum())} de {min(5, len(df_h2h_t))} cruces")
+                thc2.metric(f"H2H Total ({len(df_h2h_t)})", f"{h2h_t10:.0f}%", delta=f"{int(df_h2h_t[col_j1].sum())} de {len(df_h2h_t)} cruces")
+                thc3.metric("Prom. Sets (H2H)", f"{df_h2h_t['Sets_Total'].mean():.2f}")
 
-                c5_t = (t5_1 + t5_2) / 2
-                c10_t = (t10_1 + t10_2) / 2
-                c20_t = (t20_1 + t20_2) / 2
-                ctemp_t = (ttemp_1 + ttemp_2) / 2
-
-                ap_j2_norm = ''.join(c for c in unicodedata.normalize('NFD', jug2_sel.split()[-1]) if unicodedata.category(c) != 'Mn').lower()
-                df_h2h_t = df_t1_all[df_t1_all["Rival_Norm"].str.contains(ap_j2_norm, na=False)].copy()
-                tiene_h2h_t = not df_h2h_t.empty
-                h2h_t5 = df_h2h_t[col_j1].head(5).mean() * 100 if tiene_h2h_t else c10_t
-                h2h_t10 = df_h2h_t[col_j1].head(10).mean() * 100 if tiene_h2h_t else c10_t
-
-                prob_pond_t = (0.35 * c5_t) + (0.25 * c10_t) + (0.15 * c20_t) + (0.10 * ctemp_t) + (0.15 * h2h_t5)
-                cuota_justa_t = round(100 / prob_pond_t, 2) if prob_pond_t > 0 else 0
-
-                tq1, tq2, tq3, tq4 = st.columns(4)
-                with tq1:
-                    val_def_t = 1.85 if es_mkt_ganador else (2.25 if "3 Sets" in mercado_tenis else (3.50 if "5 Sets (Over 4.5)" in mercado_tenis else 1.65))
-                    cuota_ten_final = st.number_input(
-                        f"Cuota {casa_ten} (En vivo):" if cuota_ten_vivo else "Cuota Casa (Manual):",
-                        min_value=1.05, max_value=15.0,
-                        value=float(cuota_ten_vivo) if cuota_ten_vivo else val_def_t,
-                        step=0.05, key=f"cuota_t_{jug1_sel}_{jug2_sel}_{mercado_tenis}"
+            st.markdown("### 🤖 Evaluación Estadística con IA (Tenis)")
+            if st.button("Evaluar Pronóstico de Tenis con IA", type="primary", key="btn_ia_tenis"):
+                with st.spinner("Analizando perfil táctico, superficie, Grand Slams y cuotas..."):
+                    txt_h2h_t = f"H2H={h2h_t5:.0f}% ({len(df_h2h_t)} cruces)" if tiene_h2h_t else "Sin cruces H2H previos"
+                    prompt_t = (
+                        f"Actúa como analista cuantitativo de tenis de LR Sports Analytics. Evalúa objetivamente el partido "
+                        f"{jug1_sel} vs {jug2_sel} ({circuito_sel}, superficie {sup_filtro}) para el mercado {mercado_tenis}. "
+                        f"Datos: Cuota Casa = {cuota_ten_final:.2f} (Prob. implícita {100/cuota_ten_final:.1f}%). "
+                        f"Probabilidad Ponderada (+H2H) = {prob_pond_t:.1f}% (Cuota Justa = {cuota_justa_t:.2f}). "
+                        f"{jug1_sel}: L5={t5_1:.0f}%, L10={t10_1:.0f}%, L20={t20_1:.0f}%, Total={ttemp_1:.0f}%. "
+                        f"{jug2_sel}: L5={t5_2:.0f}%, L10={t10_2:.0f}%, L20={t20_2:.0f}%, Total={ttemp_2:.0f}%. "
+                        f"Enfrentamientos Directos: {txt_h2h_t}. "
+                        f"Resume en 3 puntos breves: 1) Probabilidad Estimada Ajustada (%) frente a la cuota publicada, "
+                        f"2) Factores tácticos, de superficie y formato (3 o 5 sets) que respaldan el escenario, 3) Riesgos o varianza."
                     )
-                with tq2:
-                    st.metric("Prob. Implícita Casa", f"{100 / cuota_ten_final:.1f}%", delta=f"Cuota: {cuota_ten_final:.2f}")
-                with tq3:
-                    st.metric("Prob. Ponderada (+H2H)", f"{prob_pond_t:.1f}%", delta=f"Superficie: {sup_filtro}")
-                with tq4:
-                    dif_t = round(cuota_ten_final - cuota_justa_t, 2) if cuota_justa_t > 0 else 0
-                    st.metric("Cuota Justa Ponderada", f"{cuota_justa_t:.2f}" if cuota_justa_t else "-", delta=f"{dif_t:+.2f} vs Casa")
-
-                st.markdown(f"##### 📊 Frecuencia Estadística ({mercado_tenis}) por Tramo")
-                df_tramos_t = pd.DataFrame([
-                    {"Tramo Evaluado": "Últimos 5 Partidos (L5)", jug1_sel: f"{t5_1:.0f}%", jug2_sel: f"{t5_2:.0f}%", "Probabilidad Combinada": f"{c5_t:.1f}%"},
-                    {"Tramo Evaluado": "Últimos 10 Partidos (L10)", jug1_sel: f"{t10_1:.0f}%", jug2_sel: f"{t10_2:.0f}%", "Probabilidad Combinada": f"{c10_t:.1f}%"},
-                    {"Tramo Evaluado": "Últimos 20 Partidos (L20)", jug1_sel: f"{t20_1:.0f}%", jug2_sel: f"{t20_2:.0f}%", "Probabilidad Combinada": f"{c20_t:.1f}%"},
-                    {"Tramo Evaluado": "Muestra Completa", jug1_sel: f"{ttemp_1:.0f}%", jug2_sel: f"{ttemp_2:.0f}%", "Probabilidad Combinada": f"{ctemp_t:.1f}%"},
-                    {"Tramo Evaluado": "Enfrentamientos Directos (H2H)", jug1_sel: f"{h2h_t5:.0f}%" if tiene_h2h_t else "-", jug2_sel: f"{h2h_t5:.0f}%" if tiene_h2h_t else "-", "Probabilidad Combinada": f"{h2h_t5:.1f}%" if tiene_h2h_t else "Sin H2H"}
-                ])
-                st.dataframe(df_tramos_t, use_container_width=True, hide_index=True)
-
-                tg1, tg2 = st.columns(2)
-                for col_tg, df_tg, nom_tg, col_ev in [
-                    (tg1, df_t1.head(10).iloc[::-1], jug1_sel, col_j1),
-                    (tg2, df_t2.head(10).iloc[::-1], jug2_sel, col_j2)
-                ]:
-                    with col_tg:
-                        colores_tg = ['#00E676' if v == 1 else '#FF5252' for v in df_tg[col_ev]]
-                        etq_tg = [f"{r['Fecha'][5:]}<br>{r['Rival'][:8]}<br>({r['Marcador_Sets']})" for _, r in df_tg.iterrows()]
-                        y_vals = df_tg["Gano"] if es_mkt_ganador else df_tg["Sets_Total"]
-                        y_txt = ["G" if g == 1 else "P" for g in df_tg["Gano"]] if es_mkt_ganador else df_tg["Sets_Total"]
-                        y_rango = [0, 1.3] if es_mkt_ganador else [0, 5.5]
-                        linea_ref = 0.5 if es_mkt_ganador else (2.5 if ("2 Sets" in mercado_tenis or "3 Sets" in mercado_tenis) else (3.5 if "4 o 5 Sets" in mercado_tenis else 4.5))
-
-                        fig_tg = go.Figure()
-                        fig_tg.add_trace(go.Bar(
-                            x=etq_tg, y=y_vals, marker_color=colores_tg,
-                            text=y_txt, textposition='inside', textfont=dict(color='white', size=14, family='Arial Black')
-                        ))
-                        fig_tg.add_hline(y=linea_ref, line_dash="dash", line_color="#D4AF37", line_width=2)
-                        fig_tg.update_layout(
-                            title=f"Últimos 10 Partidos ({'Victorias' if es_mkt_ganador else 'Sets'}): {nom_tg}",
-                            template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-                            height=300, margin=dict(l=10, r=10, t=40, b=45),
-                            xaxis=dict(tickangle=0, tickfont=dict(size=10)),
-                            yaxis=dict(dtick=1, range=y_rango)
-                        )
-                        st.plotly_chart(fig_tg, use_container_width=True)
-
-                st.markdown("##### 🤝 Enfrentamientos Directos (H2H)")
-                if not tiene_h2h_t:
-                    st.info("No se registran enfrentamientos directos recientes entre ambos tenistas.")
-                else:
-                    thc1, thc2, thc3 = st.columns(3)
-                    thc1.metric("H2H Últimos 5", f"{h2h_t5:.0f}%", delta=f"{int(df_h2h_t[col_j1].head(5).sum())} de {min(5, len(df_h2h_t))} cruces")
-                    thc2.metric(f"H2H Total ({len(df_h2h_t)})", f"{h2h_t10:.0f}%", delta=f"{int(df_h2h_t[col_j1].sum())} de {len(df_h2h_t)} cruces")
-                    thc3.metric("Prom. Sets (H2H)", f"{df_h2h_t['Sets_Total'].mean():.2f}")
-
-                st.markdown("### 🤖 Evaluación Estadística con IA (Tenis)")
-                if st.button("Evaluar Pronóstico de Tenis con IA", type="primary", key="btn_ia_tenis"):
-                    with st.spinner("Analizando perfil táctico, superficie, Grand Slams y cuotas..."):
-                        txt_h2h_t = f"H2H={h2h_t5:.0f}% ({len(df_h2h_t)} cruces)" if tiene_h2h_t else "Sin cruces H2H previos"
-                        prompt_t = (
-                            f"Actúa como analista cuantitativo de tenis de LR Sports Analytics. Evalúa objetivamente el partido "
-                            f"{jug1_sel} vs {jug2_sel} ({circuito_sel}, superficie {sup_filtro}) para el mercado {mercado_tenis}. "
-                            f"Datos: Cuota Casa = {cuota_ten_final:.2f} (Prob. implícita {100/cuota_ten_final:.1f}%). "
-                            f"Probabilidad Ponderada (+H2H) = {prob_pond_t:.1f}% (Cuota Justa = {cuota_justa_t:.2f}). "
-                            f"{jug1_sel}: L5={t5_1:.0f}%, L10={t10_1:.0f}%, L20={t20_1:.0f}%, Total={ttemp_1:.0f}%. "
-                            f"{jug2_sel}: L5={t5_2:.0f}%, L10={t10_2:.0f}%, L20={t20_2:.0f}%, Total={ttemp_2:.0f}%. "
-                            f"Enfrentamientos Directos: {txt_h2h_t}. "
-                            f"Resume en 3 puntos breves: 1) Probabilidad Estimada Ajustada (%) frente a la cuota publicada, "
-                            f"2) Factores tácticos, de superficie y formato (3 o 5 sets) que respaldan el escenario, 3) Riesgos o varianza."
-                        )
-                        st.info(consultar_ia_segura(prompt_t))
+                    st.info(consultar_ia_segura(prompt_t))
 
 
 

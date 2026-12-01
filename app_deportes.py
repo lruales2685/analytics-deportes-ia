@@ -72,7 +72,7 @@ def buscar_linea_real_jugador(nombre_jugador, mercado_codigo):
     import unicodedata
     api_key = st.secrets.get("ODDS_API_KEY", "")
     if not api_key or not mercado_codigo:
-        return None, None, "Sin partido hoy"
+        return None, None, "Sin partido hoy", None
         
     def norm(t):
         return ''.join(c for c in unicodedata.normalize('NFD', str(t)) if unicodedata.category(c) != 'Mn').lower().strip()
@@ -83,15 +83,17 @@ def buscar_linea_real_jugador(nombre_jugador, mercado_codigo):
         for ev in eventos:
             partido_txt = f"{ev['away_team']} @ {ev['home_team']}"
             datos_p, _ = obtener_props_nba_evento(ev["id"], api_key)
-            for bm in datos_p.get("bookmakers", []):
+            bms = datos_p.get("bookmakers", [])
+            bms_ordenados = sorted(bms, key=lambda b: 0 if "bet365" in b.get("key", "").lower() else 1)
+            for bm in bms_ordenados:
                 for m in bm.get("markets", []):
                     if m["key"] == mercado_codigo:
                         for out in m.get("outcomes", []):
                             if out.get("name") == "Over" and norm(out.get("description", "")) == nombre_objetivo:
-                                return float(out.get("point")), float(out.get("price")), partido_txt
+                                return float(out.get("point")), float(out.get("price")), partido_txt, bm.get("title", "Casa")
     except Exception:
         pass
-    return None, None, "Sin partido listado hoy"
+    return None, None, "Sin partido listado hoy", None
 
 col_logo, col_titulo = st.columns([1, 6], gap="small")
 with col_logo:
@@ -200,7 +202,7 @@ with tab_nba:
         mercado_sel = st.selectbox("Estadística / Mercado:", list(mapa_odds_mkt.keys()))
     
     # 1. Capturamos línea, cuota y partido de hoy
-    linea_casa, cuota_casa, partido_hoy = buscar_linea_real_jugador(seleccionado, mapa_odds_mkt[mercado_sel])
+    linea_casa, cuota_casa, partido_hoy, casa_nba = buscar_linea_real_jugador(seleccionado, mapa_odds_mkt[mercado_sel])
     valor_inicial = linea_casa if linea_casa is not None else (1.5 if "Asistencias" in mercado_sel or "Triples" in mercado_sel else 14.5)
 
     with col_sel3:
@@ -243,10 +245,10 @@ with tab_nba:
 
     with col_sel4:
         st.metric(
-            label="Cuota Casa (En vivo)",
+            label=f"Cuota {casa_nba} (En vivo)" if casa_nba else "Cuota Casa (En vivo)",
             value=f"{cuota_casa:.2f}" if cuota_casa else "Sin línea",
             delta=f"Prob. implícita: {100/cuota_casa:.0f}%" if cuota_casa else None
-        )
+     )
 
     with col_sel5:
         dif_cuota = round(cuota_casa - cuota_ponderada, 2) if (cuota_casa and cuota_ponderada) else None
@@ -602,7 +604,7 @@ with tab_futbol:
     def buscar_cuota_over15_ht(deporte_odds, equipo_local, equipo_visita):
         api_key = st.secrets.get("ODDS_API_KEY", "")
         if not api_key or not deporte_odds:
-            return None
+            return None, None
         def norm(t):
             return ''.join(c for c in unicodedata.normalize('NFD', str(t)) if unicodedata.category(c) != 'Mn').lower().strip()
         loc_n, vis_n = norm(equipo_local)[:6], norm(equipo_visita)[:6]
@@ -610,7 +612,7 @@ with tab_futbol:
             dom_odds = "api." + "the-odds-api.com"
             eventos = requests.get(
                 f"https://{dom_odds}/v4/sports/{deporte_odds}/odds/",
-                params={"apiKey": api_key, "regions": "eu,us", "markets": "h2h"},
+                params={"apiKey": api_key, "regions": "eu,uk,us", "markets": "h2h"},
                 timeout=10
             ).json()
             ev_id = None
@@ -620,20 +622,23 @@ with tab_futbol:
                     ev_id = ev["id"]
                     break
             if not ev_id:
-                return None
+                return None, None
             datos_ht = requests.get(
                 f"https://{dom_odds}/v4/sports/{deporte_odds}/events/{ev_id}/odds",
-                params={"apiKey": api_key, "regions": "eu,us", "markets": "totals_h1,alternate_totals_h1", "oddsFormat": "decimal"},
+                params={"apiKey": api_key, "regions": "eu,uk,us", "markets": "totals_h1,alternate_totals_h1", "oddsFormat": "decimal"},
                 timeout=10
             ).json()
-            for bm in datos_ht.get("bookmakers", []):
+            bms = datos_ht.get("bookmakers", [])
+            # Priorizamos bet365 como primera opción
+            bms_ordenados = sorted(bms, key=lambda b: 0 if "bet365" in b.get("key", "").lower() else 1)
+            for bm in bms_ordenados:
                 for m in bm.get("markets", []):
                     for out in m.get("outcomes", []):
                         if out.get("name") == "Over" and float(out.get("point", 0)) == 1.5:
-                            return float(out.get("price"))
+                            return float(out.get("price")), bm.get("title", "Casa")
         except Exception:
             pass
-        return None
+        return None, None
 
     c_l1, c_l2, c_l3 = st.columns(3)
     with c_l1:
@@ -659,7 +664,7 @@ with tab_futbol:
             df_loc_ht = obtener_goles_1t_club(cod_espn, info_loc["id"])
             df_vis_ht = obtener_goles_1t_club(cod_espn, info_vis["id"])
             df_h2h_ht = obtener_h2h_1t_clubes(cod_espn, info_loc["id"], info_vis["id"], max_partidos=10)
-            cuota_ht_vivo = buscar_cuota_over15_ht(ligas_futbol_map[liga_ht]["odds"], eq_local_sel, eq_visita_sel)
+            cuota_ht_vivo, casa_ht = buscar_cuota_over15_ht(ligas_futbol_map[liga_ht]["odds"], eq_local_sel, eq_visita_sel)
 
         h1, h2, h3 = st.columns(3)
         with h1:
@@ -701,11 +706,12 @@ with tab_futbol:
             q1, q2, q3, q4 = st.columns(4)
             with q1:
                 cuota_casa_final = st.number_input(
-                    "Cuota Casa Over 1.5 HT (En vivo):" if cuota_ht_vivo else "Cuota Casa Over 1.5 HT (Manual):",
-                    min_value=1.05, max_value=15.0,
-                    value=float(cuota_ht_vivo) if cuota_ht_vivo else 2.50,
-                    step=0.05, key=f"cuota_ht_{eq_local_sel}_{eq_visita_sel}"
-                )
+                 f"Cuota {casa_ht} Over 1.5 HT (En vivo):" if cuota_ht_vivo else "Cuota Casa Over 1.5 HT (Manual):",
+                 min_value=1.05, max_value=15.0,
+                 value=float(cuota_ht_vivo) if cuota_ht_vivo else 2.50,
+                 step=0.05, key=f"cuota_ht_{eq_local_sel}_{eq_visita_sel}"
+             )
+
             with q2:
                 st.metric("Prob. Implícita Casa", f"{100 / cuota_casa_final:.1f}%", delta=f"Cuota: {cuota_casa_final:.2f}")
             with q3:

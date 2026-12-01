@@ -1002,7 +1002,7 @@ with tab_tenis:
             df_t2_all = obtener_historial_tenis_completo(cod_circ, jug2_sel)
             cuota_ten_vivo, casa_ten = buscar_cuota_tenis_v2(cod_circ, jug1_sel, jug2_sel, mercado_tenis)
 
-        th1, th2, th3 = st.columns()
+        th1, th2, th3 = st.columns(3)
         with th1:
             if info_j1["foto"]:
                 st.image(info_j1["foto"], width=90)

@@ -444,42 +444,82 @@ with tab_futbol:
 
     @st.cache_data(ttl=3600)
     def obtener_goles_1t_club(codigo_liga, team_id):
+        from concurrent.futures import ThreadPoolExecutor
         dom = "site.api." + "espn.com"
-        url = f"https://{dom}/apis/site/v2/sports/soccer/{codigo_liga}/teams/{team_id}/schedule"
+        url_sched = f"https://{dom}/apis/site/v2/sports/soccer/{codigo_liga}/teams/{team_id}/schedule"
         try:
-            resp = requests.get(url, timeout=12).json()
-            filas = []
+            resp = requests.get(url_sched, timeout=12).json()
+            eventos_jugados = []
             for ev in resp.get("events", []):
                 comp = next(iter(ev.get("competitions", [])), {})
-                if not comp.get("status", {}).get("type", {}).get("completed", False):
-                    continue
+                if comp.get("status", {}).get("type", {}).get("completed", False):
+                    eventos_jugados.append((ev, comp))
+
+            # Tomamos los últimos 25 partidos finalizados para calcular L5, L10, L20 y Temp con rapidez
+            ultimos_eventos = eventos_jugados[-25:]
+
+            def procesar_partido_ht(item):
+                ev, comp = item
+                eid = ev.get("id")
                 competidores = comp.get("competitors", [])
                 if len(competidores) < 2:
-                    continue
+                    return None
                 eq_propio = next((c for c in competidores if str(c.get("id")) == str(team_id)), None)
                 eq_rival = next((c for c in competidores if str(c.get("id")) != str(team_id)), None)
                 if not eq_propio or not eq_rival:
-                    continue
-
-                ls_propio = next(iter(eq_propio.get("linescores", [])), None)
-                ls_rival = next(iter(eq_rival.get("linescores", [])), None)
-                if not ls_propio or not ls_rival:
-                    continue
-
-                g_1t_propio = int(float(ls_propio.get("value", 0)))
-                g_1t_rival = int(float(ls_rival.get("value", 0)))
-                total_1t = g_1t_propio + g_1t_rival
+                    return None
 
                 cond = "Local" if eq_propio.get("homeAway") == "home" else "Visitante"
                 rival_abr = eq_rival.get("team", {}).get("abbreviation", eq_rival.get("team", {}).get("shortDisplayName", "Rival"))
-                filas.append({
+                rival_id = str(eq_rival.get("id"))
+
+                # Consultamos el resumen del partido para contar goles del 1er tiempo (period == 1)
+                url_sum = f"https://{dom}/apis/site/v2/sports/soccer/{codigo_liga}/summary"
+                sum_data = requests.get(url_sum, params={"event": eid}, timeout=8).json()
+
+                g_1t_propio = 0
+                g_1t_rival = 0
+                encontro_detalle = False
+
+                # Método 1: Revisar jugadas de gol (scoringPlays / keyEvents) en el periodo 1
+                jugadas = sum_data.get("scoringPlays", []) or sum_data.get("keyEvents", [])
+                if jugadas:
+                    encontro_detalle = True
+                    for j in jugadas:
+                        es_gol = j.get("scoringPlay", False) or ("goal" in str(j.get("type", {}).get("text", "")).lower())
+                        periodo = j.get("period", {}).get("number", 0)
+                        if es_gol and periodo == 1:
+                            t_gol = str(j.get("team", {}).get("id", ""))
+                            if t_gol == str(team_id):
+                                g_1t_propio += 1
+                            elif t_gol == rival_id:
+                                g_1t_rival += 1
+
+                # Método 2: Si no hubo goles o vino en linescores del boxscore
+                if not encontro_detalle:
+                    for b_team in sum_data.get("boxscore", {}).get("teams", []):
+                        ls = next(iter(b_team.get("linescores", [])), None)
+                        if ls and "value" in ls:
+                            encontro_detalle = True
+                            if str(b_team.get("team", {}).get("id")) == str(team_id):
+                                g_1t_propio = int(float(ls["value"]))
+                            else:
+                                g_1t_rival = int(float(ls["value"]))
+
+                total_1t = g_1t_propio + g_1t_rival
+                return {
                     "Fecha": ev.get("date", "")[:10],
                     "Condicion": cond,
                     "Rival": rival_abr,
                     "Marcador_1T": f"{g_1t_propio}-{g_1t_rival}",
                     "Goles_1T": total_1t,
                     "Over_15_HT": 1 if total_1t >= 2 else 0
-                })
+                }
+
+            with ThreadPoolExecutor(max_workers=8) as executor:
+                resultados = list(executor.map(procesar_partido_ht, ultimos_eventos))
+
+            filas = [r for r in resultados if r is not None]
             df = pd.DataFrame(filas)
             return df.iloc[::-1].reset_index(drop=True) if not df.empty else df
         except Exception:

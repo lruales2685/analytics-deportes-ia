@@ -1364,7 +1364,7 @@ with tab_vivo:
         # Tarjetas resumen de la jornada
         vm1, vm2, vm3, vm4 = st.columns(4)
         vm1.metric("Eventos en Cartelera", f"{len(df_v_filt)}", delta=f"Total liga: {len(df_vivo)}")
-        casa_pred = df_v_filt["Casa"].mode().iloc if not df_v_filt.empty else "-"
+        casa_pred = next(iter(df_v_filt["Casa"].mode()), "-") if not df_v_filt.empty else "-"
         vm2.metric("Operador Principal", f"{casa_pred}")
         if not df_v_filt.empty:
             idx_fav = df_v_filt[["Prob. Local (%)", "Prob. Visita (%)"]].max(axis=1).idxmax()

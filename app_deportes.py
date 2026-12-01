@@ -1144,197 +1144,220 @@ with tab_tenis:
                     )
                     st.info(consultar_ia_segura(prompt_t))
 
-
-
 with tab_vivo:
-    st.subheader("⚡ Partidos del Día y Líneas en Vivo (The Odds API)")
-    
-    clave_en_web = st.text_input(
-        "Pega aquí tu API Key de The Odds API:", 
-        value="" if ODDS_API_KEY == "TU_CLAVE_ODDS_API_AQUI" else ODDS_API_KEY, 
-        type="password"
-    )
-    
-    deportes_disponibles = {
-        "🏀 NBA (Baloncesto)": "basketball_nba",
-        "🇪🇸 LaLiga (España)": "soccer_spain_la_liga",
+    import plotly.graph_objects as go
+    import requests
+    import datetime
+
+    st.subheader("⚡ Cartelera & Escáner de Cuotas en Vivo (Prioridad Bet365)")
+
+    deportes_cartelera = {
+        "🏀 NBA (Baloncesto EE.UU.)": "basketball_nba",
         "🏴󠁧󠁢󠁥󠁮󠁧󠁿 Premier League (Inglaterra)": "soccer_epl",
+        "🇪🇸 LaLiga (España)": "soccer_spain_la_liga",
         "🇮🇹 Serie A (Italia)": "soccer_italy_serie_a",
-        "🏆 UEFA Champions League": "soccer_uefa_champs_league"
+        "🇩🇪 Bundesliga (Alemania)": "soccer_germany_bundesliga",
+        "🇫🇷 Ligue 1 (Francia)": "soccer_france_ligue_one",
+        "🏆 UEFA Champions League": "soccer_uefa_champs_league",
+        "🏆 CONMEBOL Libertadores": "soccer_conmebol_copa_libertadores",
+        "🇲🇽 Liga MX (México)": "soccer_mexico_ligamx",
+        "🇺🇸 MLS (Estados Unidos)": "soccer_usa_mls",
+        "🎾 Tenis ATP (Activos)": "TENIS_ATP_AUTO",
+        "🎾 Tenis WTA (Activos)": "TENIS_WTA_AUTO"
     }
-    
-    dep_sel = st.selectbox("Selecciona Competición en Vivo:", list(deportes_disponibles.keys()))
-    
-    if st.button("Descargar Cuotas y Líneas de Hoy", type="primary"):
-        if not clave_en_web:
-            st.warning("⚠️ Pega tu clave de The Odds API en el cuadro de arriba.")
-        else:
-            with st.spinner("Consultando casas de apuestas en tiempo real..."):
-                try:
-                    eventos, creditos = obtener_cuotas_vivo(deportes_disponibles[dep_sel], clave_en_web.strip())
-                    st.session_state["eventos_vivo"] = eventos
-                    st.session_state["dep_vivo_actual"] = dep_sel
-                    st.session_state["df_props_vivo"] = pd.DataFrame()
-                    st.caption(f"💳 Créditos mensuales restantes en tu cuenta gratuita: **{creditos}**")
-                except Exception as e:
-                    st.error(f"Error al consultar The Odds API: {e}")
 
-    if "eventos_vivo" in st.session_state and st.session_state.get("dep_vivo_actual") == dep_sel:
-        eventos = st.session_state["eventos_vivo"]
-        if not eventos:
-            st.info("No hay partidos programados con cuotas abiertas en este momento para esta liga.")
-        else:
-            filas_vivo = []
+    @st.cache_data(ttl=900)
+    def descargar_cartelera_vivo(sport_key):
+        api_key = st.secrets.get("ODDS_API_KEY", "")
+        if not api_key:
+            return [], "Falta configurar ODDS_API_KEY en Secrets."
+
+        dom_odds = "api." + "the-odds-api.com"
+        clave_real = sport_key
+
+        try:
+            # Si es tenis, detectamos dinámicamente el torneo ATP o WTA activo esta semana
+            if sport_key in ("TENIS_ATP_AUTO", "TENIS_WTA_AUTO"):
+                pref_t = "tennis_atp" if sport_key == "TENIS_ATP_AUTO" else "tennis_wta"
+                lista_dep = requests.get(f"https://{dom_odds}/v4/sports/", params={"apiKey": api_key}, timeout=8).json()
+                clave_real = next((d["key"] for d in lista_dep if pref_t in d.get("key", "") and d.get("active")), None)
+                if not clave_real:
+                    return [], "No hay torneos ATP/WTA activos con cuotas abiertas en este momento."
+
+            url = f"https://{dom_odds}/v4/sports/{clave_real}/odds/"
+            resp = requests.get(
+                url,
+                params={"apiKey": api_key, "regions": "eu,uk,us", "markets": "h2h,totals", "oddsFormat": "decimal"},
+                timeout=12
+            )
+            if resp.status_code != 200:
+                return [], f"Aviso de API ({resp.status_code}): verifica tu cuota mensual de The Odds API."
+
+            eventos = resp.json()
+            filas = []
             for ev in eventos:
-                local = ev["home_team"]
-                visita = ev["away_team"]
-                fecha = ev["commence_time"][:16].replace("T", " ")
+                local = ev.get("home_team", "")
+                visita = ev.get("away_team", "")
+                fecha_iso = ev.get("commence_time", "")
+                try:
+                    dt_utc = datetime.datetime.fromisoformat(fecha_iso.replace("Z", "+00:00"))
+                    dt_ec = dt_utc - datetime.timedelta(hours=5)
+                    hora_local = dt_ec.strftime("%Y-%m-%d %H:%M")
+                except Exception:
+                    hora_local = fecha_iso[:16].replace("T", " ")
+
                 bms = ev.get("bookmakers", [])
-                cuota_loc, cuota_vis, linea_tot = "-", "-", "-"
-                if bms:
-                    primer_bm = bms[0]
-                    for m in primer_bm.get("markets", []):
-                        if m["key"] == "h2h":
-                            for out in m["outcomes"]:
-                                if out["name"] == local:
-                                    cuota_loc = out["price"]
-                                elif out["name"] == visita:
-                                    cuota_vis = out["price"]
-                        elif m["key"] == "totals":
-                            if m["outcomes"]:
-                                primer_tot = m["outcomes"][0]
-                                linea_tot = f"{primer_tot.get('point')} (Over {primer_tot.get('price')})"
-                filas_vivo.append({
-                    "Fecha (UTC)": fecha,
+                if not bms:
+                    continue
+
+                # Priorizamos Bet365 como primera opción
+                bms_ord = sorted(bms, key=lambda b: 0 if "bet365" in b.get("key", "").lower() else 1)
+                bm_sel = next(iter(bms_ord), {})
+                casa_nombre = bm_sel.get("title", "Casa")
+
+                c_loc, c_emp, c_vis = None, None, None
+                linea_tot, c_over, c_under = None, None, None
+
+                for m in bm_sel.get("markets", []):
+                    if m.get("key") == "h2h":
+                        for out in m.get("outcomes", []):
+                            if out.get("name") == local:
+                                c_loc = float(out.get("price", 0))
+                            elif out.get("name") == visita:
+                                c_vis = float(out.get("price", 0))
+                            elif out.get("name") == "Draw":
+                                c_emp = float(out.get("price", 0))
+                    elif m.get("key") == "totals":
+                        for out in m.get("outcomes", []):
+                            if out.get("name") == "Over":
+                                linea_tot = float(out.get("point", 0))
+                                c_over = float(out.get("price", 0))
+                            elif out.get("name") == "Under":
+                                c_under = float(out.get("price", 0))
+
+                if not c_loc or not c_vis:
+                    continue
+
+                prob_loc = round(100 / c_loc, 1)
+                prob_vis = round(100 / c_vis, 1)
+                filas.append({
+                    "Hora (EC)": hora_local,
+                    "Evento": f"{local} vs {visita}",
                     "Local": local,
-                    "Visitante": visita,
-                    "Cuota Local": cuota_loc,
-                    "Cuota Visita": cuota_vis,
-                    "Línea Total (O/U)": linea_tot
+                    "Visita": visita,
+                    "Casa": casa_nombre,
+                    "Cuota Local": c_loc,
+                    "Cuota Empate": c_emp if c_emp else 0.0,
+                    "Cuota Visita": c_vis,
+                    "Prob. Local (%)": prob_loc,
+                    "Prob. Visita (%)": prob_vis,
+                    "Línea Total": linea_tot if linea_tot else 0.0,
+                    "Cuota Over": c_over if c_over else 0.0,
+                    "Cuota Under": c_under if c_under else 0.0
                 })
-            st.dataframe(pd.DataFrame(filas_vivo), use_container_width=True, hide_index=True)
 
-            if dep_sel == "🏀 NBA (Baloncesto)":
-                st.markdown("### 🎯 Líneas de Jugadores NBA (Player Props del Partido)")
-                mapa_eventos = {f"{e['away_team']} @ {e['home_team']}": e["id"] for e in eventos}
-                partido_sel = st.selectbox("Elige un partido de hoy para ver líneas de jugadores:", list(mapa_eventos.keys()))
-                
-                if st.button("Cargar Líneas de Jugadores (Props)"):
-                    if not clave_en_web:
-                        st.warning("⚠️ Asegúrate de que tu API Key esté pegada en el cuadro de arriba.")
-                    else:
-                        with st.spinner("Descargando líneas individuales de casas de apuestas..."):
-                            try:
-                                datos_props, cred_rest = obtener_props_nba_evento(mapa_eventos[partido_sel], clave_en_web.strip())
-                                st.caption(f"💳 Créditos restantes: **{cred_rest}**")
-                                filas_props = []
-                                bms_p = datos_props.get("bookmakers", [])
-                                if bms_p:
-                                    nombres_mkt = {
-                                        "player_points": "Puntos (PTS)",
-                                        "player_rebounds": "Rebotes (REB)",
-                                        "player_assists": "Asistencias (AST)",
-                                        "player_threes": "Triples (FG3M)"
-                                    }
-                                    for m in bms_p[0].get("markets", []):
-                                        cat = nombres_mkt.get(m["key"], m["key"])
-                                        for out in m.get("outcomes", []):
-                                            if out.get("name") == "Over":
-                                                filas_props.append({
-                                                    "Jugador": out.get("description"),
-                                                    "Mercado": cat,
-                                                    "Línea": out.get("point"),
-                                                    "Cuota Over": out.get("price")
-                                                })
-                                if filas_props:
-                                    st.session_state["df_props_vivo"] = pd.DataFrame(filas_props).sort_values(["Jugador", "Mercado"])
-                                else:
-                                    st.session_state["df_props_vivo"] = pd.DataFrame()
-                                    st.info("Las casas de apuestas aún no publican props individuales para este partido.")
-                            except Exception as e:
-                                st.error(f"Error al cargar props: {e}")
+            df_cart = pd.DataFrame(filas)
+            return df_cart, None
+        except Exception as e:
+            return pd.DataFrame(), f"Error al consultar cartelera: {e}"
 
-                if "df_props_vivo" in st.session_state and not st.session_state["df_props_vivo"].empty:
-                    df_props = st.session_state["df_props_vivo"]
-                    st.dataframe(df_props, use_container_width=True, hide_index=True)
+    vc1, vc2, vc3 = st.columns([2.2, 2, 1.8])
+    with vc1:
+        dep_cart_sel = st.selectbox("Competición / Deporte:", list(deportes_cartelera.keys()), key="dep_cart")
+    with vc2:
+        filtro_perfil = st.selectbox("Filtrar Perfil de Cuota:", [
+            "Todos los Partidos",
+            "Favoritos Sólidos (1.30 - 1.75)",
+            "Partidos Parejos (1.76 - 2.30)",
+            "Cuotas Altas / Sorpresas (>= 2.35)"
+        ], key="filt_cart")
+    with vc3:
+        busqueda_eq = st.text_input("Buscar Equipo / Jugador:", placeholder="Ej: Lakers, Real Madrid...", key="busq_cart")
 
-                    st.markdown("### 🚀 Escáner Automático: Cruce con Estadísticas Reales NBA")
-                    n_muestra = st.slider("Partidos recientes a evaluar:", min_value=5, max_value=20, value=10)
+    with st.spinner("Escaneando cuotas en vivo y priorizando Bet365..."):
+        df_vivo, err_vivo = descargar_cartelera_vivo(deportes_cartelera[dep_cart_sel])
 
-                    if st.button("Cruzar Todas las Líneas con Historial NBA", type="primary"):
-                        import time
-                        import unicodedata
+    if err_vivo:
+        st.warning(err_vivo)
+    elif isinstance(df_vivo, list) or df_vivo.empty:
+        st.info("No hay partidos próximos con cuotas abiertas para esta competición en las próximas horas.")
+    else:
+        df_v_filt = df_vivo.copy()
 
-                        def normalizar_nombre(txt):
-                            return ''.join(c for c in unicodedata.normalize('NFD', str(txt)) if unicodedata.category(c) != 'Mn').lower().strip()
+        if "Favoritos Sólidos" in filtro_perfil:
+            df_v_filt = df_v_filt[(df_v_filt["Cuota Local"].between(1.30, 1.75)) | (df_v_filt["Cuota Visita"].between(1.30, 1.75))]
+        elif "Partidos Parejos" in filtro_perfil:
+            df_v_filt = df_v_filt[(df_v_filt["Cuota Local"].between(1.76, 2.30)) & (df_v_filt["Cuota Visita"].between(1.76, 2.30))]
+        elif "Cuotas Altas" in filtro_perfil:
+            df_v_filt = df_v_filt[(df_v_filt["Cuota Local"] >= 2.35) | (df_v_filt["Cuota Visita"] >= 2.35)]
 
-                        todos_nba = players.get_active_players()
-                        mapa_nba = {normalizar_nombre(j['full_name']): j['id'] for j in todos_nba}
-                        jugadores_unicos = df_props["Jugador"].unique()
-                        barra = st.progress(0, text="Iniciando cruce estadístico...")
+        if busqueda_eq.strip():
+            q_txt = busqueda_eq.strip().lower()
+            df_v_filt = df_v_filt[df_v_filt["Evento"].str.lower().str.contains(q_txt, na=False)]
 
-                        mapa_col_stat = {
-                            "Puntos (PTS)": "PTS",
-                            "Rebotes (REB)": "REB",
-                            "Asistencias (AST)": "AST",
-                            "Triples (FG3M)": "FG3M"
-                        }
+        # Tarjetas resumen de la jornada
+        vm1, vm2, vm3, vm4 = st.columns(4)
+        vm1.metric("Eventos en Cartelera", f"{len(df_v_filt)}", delta=f"Total liga: {len(df_vivo)}")
+        casa_pred = df_v_filt["Casa"].mode().iloc if not df_v_filt.empty else "-"
+        vm2.metric("Operador Principal", f"{casa_pred}")
+        if not df_v_filt.empty:
+            idx_fav = df_v_filt[["Prob. Local (%)", "Prob. Visita (%)"]].max(axis=1).idxmax()
+            fila_top = df_v_filt.loc[idx_fav]
+            nom_fav = fila_top["Local"] if fila_top["Prob. Local (%)"] >= fila_top["Prob. Visita (%)"] else fila_top["Visita"]
+            prob_top = max(fila_top["Prob. Local (%)"], fila_top["Prob. Visita (%)"])
+            vm3.metric("Mayor Prob. Implícita", f"{prob_top:.1f}%", delta=nom_fav[:18])
+            prom_tot = df_v_filt[df_v_filt["Línea Total"] > 0]["Línea Total"].mean()
+            vm4.metric("Línea Total Promedio", f"{prom_tot:.1f}" if pd.notna(prom_tot) else "N/A")
+        else:
+            vm3.metric("Mayor Prob. Implícita", "-")
+            vm4.metric("Línea Total Promedio", "-")
 
-                        resultados_cruce = []
-                        historiales_cache = {}
+        if df_v_filt.empty:
+            st.info("Ningún partido coincide con el filtro aplicado. Selecciona 'Todos los Partidos'.")
+        else:
+            st.markdown("##### 📋 Pizarra de Cuotas Oficiales y Probabilidad Implícita")
+            cols_mostrar = ["Hora (EC)", "Evento", "Casa", "Cuota Local", "Cuota Empate", "Cuota Visita", "Prob. Local (%)", "Prob. Visita (%)", "Línea Total", "Cuota Over", "Cuota Under"]
+            if (df_v_filt["Cuota Empate"] == 0).all():
+                cols_mostrar.remove("Cuota Empate")
+            st.dataframe(df_v_filt[cols_mostrar], use_container_width=True, hide_index=True)
 
-                        for idx, jug in enumerate(jugadores_unicos):
-                            barra.progress((idx + 1) / len(jugadores_unicos), text=f"Analizando {jug} ({idx+1}/{len(jugadores_unicos)})...")
-                            pid = mapa_nba.get(normalizar_nombre(jug))
-                            if not pid:
-                                continue
+            # Gráfico horizontal de probabilidades implícitas de los próximos 10 partidos
+            df_top_g = df_v_filt.head(10).iloc[::-1]
+            fig_v = go.Figure()
+            fig_v.add_trace(go.Bar(
+                y=df_top_g["Evento"], x=df_top_g["Prob. Local (%)"],
+                name="Prob. Local / J1 (%)", orientation="h", marker_color="#00E676",
+                text=[f"{p:.0f}%" for p in df_top_g["Prob. Local (%)"]], textposition="inside"
+            ))
+            fig_v.add_trace(go.Bar(
+                y=df_top_g["Evento"], x=df_top_g["Prob. Visita (%)"],
+                name="Prob. Visita / J2 (%)", orientation="h", marker_color="#D4AF37",
+                text=[f"{p:.0f}%" for p in df_top_g["Prob. Visita (%)"]], textposition="inside"
+            ))
+            fig_v.update_layout(
+                title="Mapa de Probabilidades Implícitas (Próximos Eventos)",
+                barmode="group", template="plotly_dark",
+                paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+                height=max(320, len(df_top_g) * 48),
+                margin=dict(l=10, r=10, t=40, b=30),
+                                xaxis=dict(title="Probabilidad Implícita (%)", range=[0, 100])
+            )
+            st.plotly_chart(fig_v, use_container_width=True)
 
-                            if pid not in historiales_cache:
-                                df_jug_hist, _, _, _ = obtener_datos_completos_nba(pid, jug)
-                                historiales_cache[pid] = df_jug_hist
-
-                            df_hist = historiales_cache[pid]
-                            if df_hist.empty:
-                                continue
-
-                            rec = df_hist.head(n_muestra)
-                            props_jug = df_props[df_props["Jugador"] == jug]
-
-                            for _, fila_p in props_jug.iterrows():
-                                col_stat = mapa_col_stat.get(fila_p["Mercado"])
-                                if not col_stat or col_stat not in df_hist.columns:
-                                    continue
-                                linea = float(fila_p["Línea"])
-                                hit_reciente = (rec[col_stat] > linea).mean() * 100
-                                hit_temp = (df_hist[col_stat] > linea).mean() * 100
-                                prom_rec = rec[col_stat].mean()
-
-                                resultados_cruce.append({
-                                    "Jugador": jug,
-                                    "Mercado": fila_p["Mercado"],
-                                    "Línea": linea,
-                                    "Cuota Over": fila_p["Cuota Over"],
-                                    f"Prom. Últ. {len(rec)}": round(prom_rec, 1),
-                                    "Dif. vs Línea": round(prom_rec - linea, 1),
-                                    "% Over Reciente": round(hit_reciente, 1),
-                                    "% Over Temporada": round(hit_temp, 1)
-                                })                         
-                            barra.empty()
-                        if resultados_cruce:
-                            df_final = pd.DataFrame(resultados_cruce).sort_values(
-                                by=["% Over Reciente", "Dif. vs Línea"],
-                                ascending=False
-                            )
-                            st.success(f"✅ Cruce completado: {len(df_final)} líneas evaluadas con datos reales.")
-                            st.dataframe(df_final, use_container_width=True, hide_index=True)
-
-                            top5 = df_final.head(5).to_string(index=False)
-                            st.markdown("### 🤖 Síntesis IA de las Mayores Tendencias Estadísticas")
-                            prompt_scan = (
-                                f"Actúa como analista estadístico objetivo de NBA. Resume en 4 viñetas breves los 5 registros con mayor "
-                                f"frecuencia reciente de superación de línea en este partido ({partido_sel}):\n{top5}"
-                            )
-                            st.info(consultar_ia_segura(prompt_scan))
-                        else:
-                            st.warning("No se pudieron cruzar los datos en este intento. Intenta nuevamente en unos segundos.")
+            st.markdown("### 🤖 Radar Ejecutivo de la Cartelera con IA")
+            if st.button("Analizar Cartelera del Día con IA", type="primary", key="btn_ia_vivo"):
+                with st.spinner("Evaluando cruces, cuotas y líneas totales de la jornada..."):
+                    resumen_cart = "\n".join([
+                        f"- {r['Hora (EC)']} | {r['Evento']} | Casa: {r['Casa']} | Cuotas: {r['Cuota Local']} / {r['Cuota Visita']} | Total: {r['Línea Total']} (O:{r['Cuota Over']} / U:{r['Cuota Under']})"
+                        for _, r in df_v_filt.head(12).iterrows()
+                    ])
+                    prompt_v = (
+                        f"Actúa como director de análisis cuantitativo de LR Sports Analytics. Revisa la cartelera en vivo de "
+                        f"{dep_cart_sel} ({len(df_v_filt)} eventos filtrados): "
+                        f"{resumen_cart}. "
+                        f"Entrega un resumen ejecutivo objetivo en 3 viñetas: 1) Encuentros con mayor disparidad o favoritismo claro según cuota, "
+                        f"2) Cruces más equilibrados donde el mercado anticipa paridad o líneas altas de anotación, "
+                        f"3) Recomendación metodológica sobre qué partidos conviene auditar a fondo en las pestañas individuales."
+                    )
+                    st.info(consultar_ia_segura(prompt_v))
 

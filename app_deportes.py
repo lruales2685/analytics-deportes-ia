@@ -796,7 +796,7 @@ with tab_tenis:
     import datetime
     from concurrent.futures import ThreadPoolExecutor
 
-    st.subheader("🎾 Escáner Especializado de Tenis: 2 Sets vs. 3 Sets (Over/Under 2.5 Sets)")
+    st.subheader("🎾 Escáner Especializado de Tenis: Ganador, 2/3 Sets & Grand Slams (5 Sets)")
 
     @st.cache_data(ttl=3600)
     def obtener_ranking_tenis(circuito="atp"):
@@ -821,10 +821,7 @@ with tab_tenis:
             return {}
 
     @st.cache_data(ttl=3600)
-    def obtener_historial_sets_tenis_v4(circuito, nombre_jugador):
-        import unicodedata
-        from concurrent.futures import ThreadPoolExecutor
-
+    def obtener_historial_tenis_completo(circuito, nombre_jugador):
         def norm(t):
             return ''.join(c for c in unicodedata.normalize('NFD', str(t)) if unicodedata.category(c) != 'Mn').lower().strip()
 
@@ -836,8 +833,8 @@ with tab_tenis:
 
         dom = "site.api." + "espn.com"
         hoy = datetime.date.today()
-        # Escaneamos los últimos 120 días del calendario oficial ATP/WTA de ESPN
-        fechas_espn = [(hoy - datetime.timedelta(days=d)).strftime("%Y%m%d") for d in range(1, 121)]
+        # Escaneamos los últimos 150 días para capturar torneos regulares y Grand Slams recientes
+        fechas_espn = [(hoy - datetime.timedelta(days=d)).strftime("%Y%m%d") for d in range(1, 151)]
 
         def consultar_fecha_tenis(f_str):
             url = f"https://{dom}/apis/site/v2/sports/tennis/{circuito}/scoreboard"
@@ -875,11 +872,12 @@ with tab_tenis:
                         ls_p = jp.get("linescores", [])
                         ls_r = jr.get("linescores", [])
                         n_sets = max(len(ls_p), len(ls_r))
-                        if n_sets < 2 or n_sets > 3:
+                        if n_sets < 2 or n_sets > 5:
                             continue
 
                         s_gan = sum(1 for a, b in zip(ls_p, ls_r) if float(a.get("value", 0)) > float(b.get("value", 0)))
                         s_per = n_sets - s_gan
+                        gano_partido = 1 if s_gan > s_per else 0
                         sup_txt = str(ev.get("surface", {}).get("text", "") or comp.get("venue", {}).get("court", "")).lower()
                         sup = "Arcilla" if "clay" in sup_txt else ("Césped" if "grass" in sup_txt else "Dura")
                         rival_full = jr.get("athlete", {}).get("displayName", "Rival")
@@ -893,8 +891,12 @@ with tab_tenis:
                             "Superficie": sup,
                             "Sets_Total": n_sets,
                             "Marcador_Sets": f"{s_gan}-{s_per}",
+                            "Gano": gano_partido,
+                            "Perdio": 1 - gano_partido,
+                            "Es_2_Sets": 1 if n_sets == 2 else 0,
                             "Es_3_Sets": 1 if n_sets == 3 else 0,
-                            "Es_2_Sets": 1 if n_sets == 2 else 0
+                            "Es_4_Mas_Sets": 1 if n_sets >= 4 else 0,
+                            "Es_5_Sets": 1 if n_sets == 5 else 0
                         })
             except Exception:
                 pass
@@ -916,22 +918,23 @@ with tab_tenis:
         if not df_res.empty:
             df_res = df_res.sort_values("Fecha", ascending=False).reset_index(drop=True)
         return df_res
-    
+
     @st.cache_data(ttl=1800)
-    def buscar_cuota_sets_tenis(circuito, jug1, jug2, mercado_sets):
+    def buscar_cuota_tenis_v2(circuito, jug1, jug2, mercado_ten):
         api_key = st.secrets.get("ODDS_API_KEY", "")
         if not api_key:
             return None, None
         def norm(t):
             return ''.join(c for c in unicodedata.normalize('NFD', str(t)) if unicodedata.category(c) != 'Mn').lower().strip()
         ap1, ap2 = norm(jug1.split()[-1]), norm(jug2.split()[-1])
-        objetivo_name = "Over" if "3 Sets" in mercado_sets else "Under"
         try:
             dom_odds = "api." + "the-odds-api.com"
             deportes = requests.get(f"https://{dom_odds}/v4/sports/", params={"apiKey": api_key}, timeout=8).json()
             clave_torneo = next((d["key"] for d in deportes if f"tennis_{circuito}" in d.get("key", "")), None)
             if not clave_torneo:
                 return None, None
+
+            mkt_api = "h2h" if "Ganador" in mercado_ten else "totals,alternate_totals"
             eventos = requests.get(f"https://{dom_odds}/v4/sports/{clave_torneo}/odds/", params={"apiKey": api_key, "regions": "eu,uk,us", "markets": "h2h"}, timeout=10).json()
             ev_id = None
             for ev in eventos:
@@ -941,22 +944,34 @@ with tab_tenis:
                     break
             if not ev_id:
                 return None, None
+
             datos_s = requests.get(
                 f"https://{dom_odds}/v4/sports/{clave_torneo}/events/{ev_id}/odds",
-                params={"apiKey": api_key, "regions": "eu,uk,us", "markets": "totals,alternate_totals", "oddsFormat": "decimal"},
+                params={"apiKey": api_key, "regions": "eu,uk,us", "markets": mkt_api, "oddsFormat": "decimal"},
                 timeout=10
             ).json()
             bms = sorted(datos_s.get("bookmakers", []), key=lambda b: 0 if "bet365" in b.get("key", "").lower() else 1)
+
             for bm in bms:
                 for m in bm.get("markets", []):
                     for out in m.get("outcomes", []):
-                        if out.get("name") == objetivo_name and float(out.get("point", 0)) == 2.5:
+                        if "Ganador: Tenista 1" in mercado_ten and ap1 in norm(out.get("name", "")):
+                            return float(out.get("price")), bm.get("title", "Casa")
+                        if "Ganador: Tenista 2" in mercado_ten and ap2 in norm(out.get("name", "")):
+                            return float(out.get("price")), bm.get("title", "Casa")
+                        if "2 Sets" in mercado_ten and out.get("name") == "Under" and float(out.get("point", 0)) == 2.5:
+                            return float(out.get("price")), bm.get("title", "Casa")
+                        if "3 Sets" in mercado_ten and out.get("name") == "Over" and float(out.get("point", 0)) == 2.5:
+                            return float(out.get("price")), bm.get("title", "Casa")
+                        if "4 o 5 Sets" in mercado_ten and out.get("name") == "Over" and float(out.get("point", 0)) == 3.5:
+                            return float(out.get("price")), bm.get("title", "Casa")
+                        if "5 Sets (Over 4.5)" in mercado_ten and out.get("name") == "Over" and float(out.get("point", 0)) == 4.5:
                             return float(out.get("price")), bm.get("title", "Casa")
         except Exception:
             pass
         return None, None
 
-    t_c1, t_c2, t_c3, t_c4 = st.columns([1.4, 2, 2, 1.8])
+    t_c1, t_c2, t_c3, t_c4 = st.columns([1.3, 1.9, 1.9, 2.1])
     with t_c1:
         circuito_sel = st.selectbox("Circuito:", ["ATP (Masculino)", "WTA (Femenino)"], key="circ_tenis")
         cod_circ = "atp" if "ATP" in circuito_sel else "wta"
@@ -965,77 +980,95 @@ with tab_tenis:
     nombres_tenis = list(dict_tenis.keys())
 
     with t_c2:
-        jug1_sel = st.selectbox("Tenista 1:", nombres_tenis, index=0, key="ten_j1") if nombres_tenis else st.selectbox("Tenista 1:", ["Sin datos"])
+            jug1_sel = st.selectbox("Tenista 1:", nombres_tenis, index=0, key="ten_j1") if nombres_tenis else st.selectbox("Tenista 1:", ["Sin datos"])
     with t_c3:
         jug2_sel = st.selectbox("Tenista 2:", nombres_tenis, index=1 if len(nombres_tenis) > 1 else 0, key="ten_j2") if nombres_tenis else st.selectbox("Tenista 2:", ["Sin datos"])
     with t_c4:
-        mercado_tenis = st.selectbox("Pronóstico de Sets:", ["3 Sets (Over 2.5 Sets)", "2 Sets (Under 2.5 Sets)"], key="mkt_tenis")
-    
-    if nombres_tenis and jug1_sel in dict_tenis and jug2_sel in dict_tenis:
-        info_j1 = dict_tenis[jug1_sel]
-        info_j2 = dict_tenis[jug2_sel]
+        opciones_mkt_tenis = [
+            "Ganador: Tenista 1 (Moneyline)",
+            "Ganador: Tenista 2 (Moneyline)",
+            "3 Sets (Over 2.5 Sets)",
+            "2 Sets (Under 2.5 Sets)",
+            "Grand Slam: 4 o 5 Sets (Over 3.5 Sets)",
+            "Grand Slam: 5 Sets (Over 4.5 Sets)"
+        ]
+        mercado_tenis = st.selectbox("Pronóstico / Mercado:", opciones_mkt_tenis, key="mkt_tenis")
+        if nombres_tenis and jug1_sel in dict_tenis and jug2_sel in dict_tenis:
+            info_j1 = dict_tenis[jug1_sel]
+            info_j2 = dict_tenis[jug2_sel]
 
-    with st.spinner("Analizando historial de sets, superficie, H2H y cuotas en vivo..."):
-         df_t1_all = obtener_historial_sets_tenis_v4(cod_circ, jug1_sel)
-         df_t2_all = obtener_historial_sets_tenis_v4(cod_circ, jug2_sel)
-         cuota_ten_vivo, casa_ten = buscar_cuota_sets_tenis(cod_circ, jug1_sel, jug2_sel, mercado_tenis)
+        with st.spinner("Analizando historial de sets, Grand Slams, victorias, H2H y cuotas..."):
+            df_t1_all = obtener_historial_tenis_completo(cod_circ, jug1_sel)
+            df_t2_all = obtener_historial_tenis_completo(cod_circ, jug2_sel)
+            cuota_ten_vivo, casa_ten = buscar_cuota_tenis_v2(cod_circ, jug1_sel, jug2_sel, mercado_tenis)
 
-         th1, th2, th3 = st.columns([1, 4, 1])
-         with th1:
-                if info_j1["foto"]:
-                    st.image(info_j1["foto"], width=90)
-         with th2:
-                st.markdown(f"<h3 style='text-align: center; margin-top: 10px;'>#{info_j1['rank']} {jug1_sel}  🆚  #{info_j2['rank']} {jug2_sel}</h3>", unsafe_allow_html=True)
-                st.markdown(f"<p style='text-align: center; color: #D4AF37;'>Mercado evaluado: {mercado_tenis}</p>", unsafe_allow_html=True)
-         with th3:
-                if info_j2["foto"]:
-                    st.image(info_j2["foto"], width=90)
+        th1, th2, th3 = st.columns()
+        with th1:
+            if info_j1["foto"]:
+                st.image(info_j1["foto"], width=90)
+        with th2:
+            st.markdown(f"<h3 style='text-align: center; margin-top: 10px;'>#{info_j1['rank']} {jug1_sel}  🆚  #{info_j2['rank']} {jug2_sel}</h3>", unsafe_allow_html=True)
+            st.markdown(f"<p style='text-align: center; color: #D4AF37;'>Mercado evaluado: {mercado_tenis}</p>", unsafe_allow_html=True)
+        with th3:
+            if info_j2["foto"]:
+                st.image(info_j2["foto"], width=90)
 
-         sup_filtro = st.selectbox("Filtrar historial por Superficie:", ["Todas", "Dura", "Arcilla", "Césped"], key="sup_tenis")
+        sup_filtro = st.selectbox("Filtrar historial por Superficie:", ["Todas", "Dura", "Arcilla", "Césped"], key="sup_tenis")
 
-         if df_t1_all.empty or df_t2_all.empty:
-            st.warning("No se encontraron partidos suficientes al mejor de 3 sets para uno de estos tenistas.")
-         else:
+        if df_t1_all.empty or df_t2_all.empty:
+            st.warning("No se encontraron partidos suficientes para uno de estos tenistas.")
+        else:
             df_t1 = df_t1_all if sup_filtro == "Todas" else df_t1_all[df_t1_all["Superficie"] == sup_filtro]
             df_t2 = df_t2_all if sup_filtro == "Todas" else df_t2_all[df_t2_all["Superficie"] == sup_filtro]
 
             if df_t1.empty or df_t2.empty:
                 st.info(f"Uno de los jugadores no tiene partidos registrados en superficie {sup_filtro}. Cambia el filtro a 'Todas'.")
             else:
-                col_objetivo = "Es_3_Sets" if "3 Sets" in mercado_tenis else "Es_2_Sets"
+                es_mkt_ganador = "Ganador" in mercado_tenis
+                if "Ganador: Tenista 1" in mercado_tenis:
+                    col_j1, col_j2 = "Gano", "Perdio"
+                elif "Ganador: Tenista 2" in mercado_tenis:
+                    col_j1, col_j2 = "Perdio", "Gano"
+                elif "2 Sets" in mercado_tenis:
+                    col_j1 = col_j2 = "Es_2_Sets"
+                elif "3 Sets" in mercado_tenis:
+                    col_j1 = col_j2 = "Es_3_Sets"
+                elif "4 o 5 Sets" in mercado_tenis:
+                    col_j1 = col_j2 = "Es_4_Mas_Sets"
+                else:
+                    col_j1 = col_j2 = "Es_5_Sets"
 
-                def tramos_tenis(df):
+                def tramos_tenis_col(df, col_name):
                     return (
-                        df[col_objetivo].head(5).mean() * 100,
-                        df[col_objetivo].head(10).mean() * 100,
-                        df[col_objetivo].head(20).mean() * 100,
-                        df[col_objetivo].mean() * 100
+                        df[col_name].head(5).mean() * 100,
+                        df[col_name].head(10).mean() * 100,
+                        df[col_name].head(20).mean() * 100,
+                        df[col_name].mean() * 100
                     )
 
-                t5_1, t10_1, t20_1, ttemp_1 = tramos_tenis(df_t1)
-                t5_2, t10_2, t20_2, ttemp_2 = tramos_tenis(df_t2)
+                t5_1, t10_1, t20_1, ttemp_1 = tramos_tenis_col(df_t1, col_j1)
+                t5_2, t10_2, t20_2, ttemp_2 = tramos_tenis_col(df_t2, col_j2)
 
                 c5_t = (t5_1 + t5_2) / 2
                 c10_t = (t10_1 + t10_2) / 2
                 c20_t = (t20_1 + t20_2) / 2
                 ctemp_t = (ttemp_1 + ttemp_2) / 2
 
-                # Enfrentamientos directos (H2H) filtrando por Rival_ID
                 ap_j2_norm = ''.join(c for c in unicodedata.normalize('NFD', jug2_sel.split()[-1]) if unicodedata.category(c) != 'Mn').lower()
                 df_h2h_t = df_t1_all[df_t1_all["Rival_Norm"].str.contains(ap_j2_norm, na=False)].copy()
                 tiene_h2h_t = not df_h2h_t.empty
-                h2h_t5 = df_h2h_t[col_objetivo].head(5).mean() * 100 if tiene_h2h_t else c10_t
-                h2h_t10 = df_h2h_t[col_objetivo].head(10).mean() * 100 if tiene_h2h_t else c10_t
+                h2h_t5 = df_h2h_t[col_j1].head(5).mean() * 100 if tiene_h2h_t else c10_t
+                h2h_t10 = df_h2h_t[col_j1].head(10).mean() * 100 if tiene_h2h_t else c10_t
 
                 prob_pond_t = (0.35 * c5_t) + (0.25 * c10_t) + (0.15 * c20_t) + (0.10 * ctemp_t) + (0.15 * h2h_t5)
                 cuota_justa_t = round(100 / prob_pond_t, 2) if prob_pond_t > 0 else 0
 
                 tq1, tq2, tq3, tq4 = st.columns(4)
                 with tq1:
-                    val_def_t = 2.25 if "3 Sets" in mercado_tenis else 1.60
+                    val_def_t = 1.85 if es_mkt_ganador else (2.25 if "3 Sets" in mercado_tenis else (3.50 if "5 Sets (Over 4.5)" in mercado_tenis else 1.65))
                     cuota_ten_final = st.number_input(
                         f"Cuota {casa_ten} (En vivo):" if cuota_ten_vivo else "Cuota Casa (Manual):",
-                        min_value=1.05, max_value=12.0,
+                        min_value=1.05, max_value=15.0,
                         value=float(cuota_ten_vivo) if cuota_ten_vivo else val_def_t,
                         step=0.05, key=f"cuota_t_{jug1_sel}_{jug2_sel}_{mercado_tenis}"
                     )
@@ -1047,7 +1080,7 @@ with tab_tenis:
                     dif_t = round(cuota_ten_final - cuota_justa_t, 2) if cuota_justa_t > 0 else 0
                     st.metric("Cuota Justa Ponderada", f"{cuota_justa_t:.2f}" if cuota_justa_t else "-", delta=f"{dif_t:+.2f} vs Casa")
 
-                st.markdown(f"##### 📊 Frecuencia de {mercado_tenis} por Tramo")
+                st.markdown(f"##### 📊 Frecuencia Estadística ({mercado_tenis}) por Tramo")
                 df_tramos_t = pd.DataFrame([
                     {"Tramo Evaluado": "Últimos 5 Partidos (L5)", jug1_sel: f"{t5_1:.0f}%", jug2_sel: f"{t5_2:.0f}%", "Probabilidad Combinada": f"{c5_t:.1f}%"},
                     {"Tramo Evaluado": "Últimos 10 Partidos (L10)", jug1_sel: f"{t10_1:.0f}%", jug2_sel: f"{t10_2:.0f}%", "Probabilidad Combinada": f"{c10_t:.1f}%"},
@@ -1058,37 +1091,45 @@ with tab_tenis:
                 st.dataframe(df_tramos_t, use_container_width=True, hide_index=True)
 
                 tg1, tg2 = st.columns(2)
-                for col_tg, df_tg, nom_tg in [(tg1, df_t1.head(10).iloc[::-1], jug1_sel), (tg2, df_t2.head(10).iloc[::-1], jug2_sel)]:
+                for col_tg, df_tg, nom_tg, col_ev in [
+                    (tg1, df_t1.head(10).iloc[::-1], jug1_sel, col_j1),
+                    (tg2, df_t2.head(10).iloc[::-1], jug2_sel, col_j2)
+                ]:
                     with col_tg:
-                        colores_tg = ['#00E676' if v == 1 else '#FF5252' for v in df_tg[col_objetivo]]
+                        colores_tg = ['#00E676' if v == 1 else '#FF5252' for v in df_tg[col_ev]]
                         etq_tg = [f"{r['Fecha'][5:]}<br>{r['Rival'][:8]}<br>({r['Marcador_Sets']})" for _, r in df_tg.iterrows()]
+                        y_vals = df_tg["Gano"] if es_mkt_ganador else df_tg["Sets_Total"]
+                        y_txt = ["G" if g == 1 else "P" for g in df_tg["Gano"]] if es_mkt_ganador else df_tg["Sets_Total"]
+                        y_rango = [0, 1.3] if es_mkt_ganador else [0, 5.5]
+                        linea_ref = 0.5 if es_mkt_ganador else (2.5 if ("2 Sets" in mercado_tenis or "3 Sets" in mercado_tenis) else (3.5 if "4 o 5 Sets" in mercado_tenis else 4.5))
+
                         fig_tg = go.Figure()
                         fig_tg.add_trace(go.Bar(
-                            x=etq_tg, y=df_tg["Sets_Total"], marker_color=colores_tg,
-                            text=df_tg["Sets_Total"], textposition='inside', textfont=dict(color='white', size=14, family='Arial Black')
+                            x=etq_tg, y=y_vals, marker_color=colores_tg,
+                            text=y_txt, textposition='inside', textfont=dict(color='white', size=14, family='Arial Black')
                         ))
-                        fig_tg.add_hline(y=2.5, line_dash="dash", line_color="#D4AF37", line_width=2)
+                        fig_tg.add_hline(y=linea_ref, line_dash="dash", line_color="#D4AF37", line_width=2)
                         fig_tg.update_layout(
-                            title=f"Últimos 10 Partidos (Sets): {nom_tg}",
+                            title=f"Últimos 10 Partidos ({'Victorias' if es_mkt_ganador else 'Sets'}): {nom_tg}",
                             template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
                             height=300, margin=dict(l=10, r=10, t=40, b=45),
                             xaxis=dict(tickangle=0, tickfont=dict(size=10)),
-                            yaxis=dict(dtick=1, range=[0, 3.5])
+                            yaxis=dict(dtick=1, range=y_rango)
                         )
                         st.plotly_chart(fig_tg, use_container_width=True)
 
-                st.markdown("##### 🤝 Enfrentamientos Directos (H2H) — Duración en Sets")
+                st.markdown("##### 🤝 Enfrentamientos Directos (H2H)")
                 if not tiene_h2h_t:
-                    st.info("No se registran enfrentamientos directos recientes al mejor de 3 sets entre ambos tenistas.")
+                    st.info("No se registran enfrentamientos directos recientes entre ambos tenistas.")
                 else:
                     thc1, thc2, thc3 = st.columns(3)
-                    thc1.metric("H2H Últimos 5", f"{h2h_t5:.0f}%", delta=f"{int(df_h2h_t[col_objetivo].head(5).sum())} de {min(5, len(df_h2h_t))} cruces")
-                    thc2.metric(f"H2H Total ({len(df_h2h_t)})", f"{h2h_t10:.0f}%", delta=f"{int(df_h2h_t[col_objetivo].sum())} de {len(df_h2h_t)} cruces")
+                    thc1.metric("H2H Últimos 5", f"{h2h_t5:.0f}%", delta=f"{int(df_h2h_t[col_j1].head(5).sum())} de {min(5, len(df_h2h_t))} cruces")
+                    thc2.metric(f"H2H Total ({len(df_h2h_t)})", f"{h2h_t10:.0f}%", delta=f"{int(df_h2h_t[col_j1].sum())} de {len(df_h2h_t)} cruces")
                     thc3.metric("Prom. Sets (H2H)", f"{df_h2h_t['Sets_Total'].mean():.2f}")
 
-                st.markdown("### 🤖 Evaluación Estadística con IA (Tenis 2 vs. 3 Sets)")
-                if st.button("Evaluar Probabilidad de Sets con IA", type="primary", key="btn_ia_tenis"):
-                    with st.spinner("Analizando perfil de servicio, superficie y desgaste a 3 sets..."):
+                st.markdown("### 🤖 Evaluación Estadística con IA (Tenis)")
+                if st.button("Evaluar Pronóstico de Tenis con IA", type="primary", key="btn_ia_tenis"):
+                    with st.spinner("Analizando perfil táctico, superficie, Grand Slams y cuotas..."):
                         txt_h2h_t = f"H2H={h2h_t5:.0f}% ({len(df_h2h_t)} cruces)" if tiene_h2h_t else "Sin cruces H2H previos"
                         prompt_t = (
                             f"Actúa como analista cuantitativo de tenis de LR Sports Analytics. Evalúa objetivamente el partido "
@@ -1099,7 +1140,7 @@ with tab_tenis:
                             f"{jug2_sel}: L5={t5_2:.0f}%, L10={t10_2:.0f}%, L20={t20_2:.0f}%, Total={ttemp_2:.0f}%. "
                             f"Enfrentamientos Directos: {txt_h2h_t}. "
                             f"Resume en 3 puntos breves: 1) Probabilidad Estimada Ajustada (%) frente a la cuota publicada, "
-                            f"2) Factores tácticos y de superficie que favorecen 2 o 3 sets, 3) Riesgos o varianza a considerar."
+                            f"2) Factores tácticos, de superficie y formato (3 o 5 sets) que respaldan el escenario, 3) Riesgos o varianza."
                         )
                         st.info(consultar_ia_segura(prompt_t))
 

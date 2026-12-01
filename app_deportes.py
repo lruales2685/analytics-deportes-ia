@@ -409,89 +409,235 @@ with tab_nba:
                     st.info(consultar_ia_segura(prompt_eval))
 
 with tab_futbol:
-    st.subheader("⚽ Estadísticas de Goles en Primera Mitad (1T)")
-    
-    base_gh = "https://raw.githubusercontent.com/openfootball/football.json/master/2026-27"
-    
-    ligas_json = {
-        "🏴󠁧󠁢󠁥󠁮󠁧󠁿 Premier League (Inglaterra)": f"{base_gh}/en.1.json",
-        "🇪🇸 LaLiga (España)": f"{base_gh}/es.1.json",
-        "🇮🇹 Serie A (Italia)": f"{base_gh}/it.1.json",
-        "🇩🇪 Bundesliga (Alemania)": f"{base_gh}/de.1.json",
-        "🇫🇷 Ligue 1 (Francia)": f"{base_gh}/fr.1.json"
+    import plotly.graph_objects as go
+    import requests
+
+    st.subheader("⚽ Análisis Gráfico Avanzado de Fútbol")
+
+    ligas_espn = {
+        "🏴󠁧󠁢󠁥󠁮󠁧󠁿 Premier League (Inglaterra)": "eng.1",
+        "🇪🇸 LaLiga (España)": "esp.1",
+        "🇮🇹 Serie A (Italia)": "ita.1",
+        "🇩🇪 Bundesliga (Alemania)": "ger.1",
+        "🇫🇷 Ligue 1 (Francia)": "fra.1",
+        "🏆 UEFA Champions League": "uefa.champions",
+        "🇪🇨 LigaPro (Ecuador)": "ecu.1"
     }
 
-    liga_elegida = st.selectbox("Selecciona una Liga:", list(ligas_json.keys()))
-    
     @st.cache_data(ttl=3600)
-    def descargar_temporada_futbol(url_json):
-        import requests
-        datos = requests.get(url_json).json()
-        filas = []
-        for partido in datos.get("matches", []):
-            score = partido.get("score", {})
-            # Solo tomamos partidos que ya tienen marcador al descanso ('ht') y final ('ft')
-            if "ht" in score and "ft" in score:
-                filas.append({
-                    "Fecha": partido.get("date", ""),
-                    "Local": partido.get("team1", ""),
-                    "Visitante": partido.get("team2", ""),
-                    "1T Local": int(score["ht"][0]),
-                    "1T Visita": int(score["ht"][1]),
-                    "Final Local": int(score["ft"][0]),
-                    "Final Visita": int(score["ft"][1])
-                })
-
-        return pd.DataFrame(filas)
-
-    with st.spinner("Cargando temporada 2026-27..."):
+    def obtener_equipos_liga_futbol(codigo_liga):
+        dom = "site.api." + "espn.com"
+        url = f"https://{dom}/apis/site/v2/sports/soccer/{codigo_liga}/teams"
         try:
-            df_futbol = descargar_temporada_futbol(ligas_json[liga_elegida])
-        except Exception as e:
-            df_futbol = pd.DataFrame()
-            st.error(f"Error al descargar datos: {e}")
-        
-    if df_futbol.empty:
-        st.warning("No se encontraron partidos finalizados en este rango de fechas para la liga.")
-    else:
-        equipos = sorted(list(set(df_futbol['Local']).union(set(df_futbol['Visitante']))))
-        equipo_elegido = st.selectbox("Selecciona un Equipo:", equipos)
-        
-        if st.button("Analizar Goles 1ª Mitad", type="primary"):
-            partidos_eq = df_futbol[(df_futbol['Local'] == equipo_elegido) | (df_futbol['Visitante'] == equipo_elegido)].copy()
-            partidos_eq['Goles_1T'] = partidos_eq['1T Local'] + partidos_eq['1T Visita']
-            partidos_eq['Condición'] = partidos_eq['Local'].apply(lambda x: 'Local' if x == equipo_elegido else 'Visitante')
-            
-            total_pj = len(partidos_eq)
-            prom_1t = partidos_eq['Goles_1T'].mean()
-            over_05 = (partidos_eq['Goles_1T'] >= 1).mean() * 100
-            over_15 = (partidos_eq['Goles_1T'] >= 2).mean() * 100
-            
-            f1, f2, f3, f4 = st.columns(4)
-            f1.metric("Partidos Jugados", total_pj)
-            f2.metric("Promedio Goles 1T", f"{prom_1t:.2f}")
-            f3.metric("% +0.5 Goles 1T", f"{over_05:.1f}%")
-            f4.metric("% +1.5 Goles 1T", f"{over_15:.1f}%")
-            
-            st.markdown("### 🏟️ Desglose Local vs. Visitante (1ª Mitad)")
-            partidos_eq['Over_05_1T'] = partidos_eq['Goles_1T'] >= 1
-            split_fut = partidos_eq.groupby('Condición').agg(
-                Partidos=('Goles_1T', 'count'),
-                Prom_Goles_1T=('Goles_1T', 'mean'),
-                Porc_Over_05=('Over_05_1T', lambda x: f"{x.mean()*100:.1f}%")
-            ).round(2)
-            st.dataframe(split_fut, use_container_width=True)
-            
-            st.markdown("### 📋 Últimos Partidos (Marcador 1T y Final)")
-            st.dataframe(partidos_eq[['Fecha', 'Local', 'Visitante', '1T Local', '1T Visita', 'Final Local', 'Final Visita']].tail(10), use_container_width=True, hide_index=True)
-            
-            st.markdown("### 🤖 Síntesis IA Primeros Tiempos")
-            prompt_fut = (
-                f"Analiza objetivamente en 3 puntos la tendencia de goles en primera mitad de {equipo_elegido} ({liga_elegida}): "
-                f"{total_pj} partidos, promedio {prom_1t:.2f} goles al descanso, {over_05:.1f}% con +0.5 goles y {over_15:.1f}% con +1.5 goles.\n"
-                f"Desglose Local/Visitante:\n{split_fut.to_string()}"
-            )
-            st.info(consultar_ia_segura(prompt_fut))
+            resp = requests.get(url, timeout=10).json()
+            equipos = {}
+            for item in resp.get("sports", [{}])[0].get("leagues", [{}])[0].get("teams", []):
+                t = item.get("team", {})
+                logos = t.get("logos", [])
+                logo_url = logos[0].get("href", "") if logos else ""
+                equipos[t.get("displayName")] = {"id": t.get("id"), "logo": logo_url}
+            return equipos
+        except Exception:
+            return {}
+
+    @st.cache_data(ttl=3600)
+    def obtener_historial_equipo_futbol(codigo_liga, team_id):
+        dom = "site.api." + "espn.com"
+        url = f"https://{dom}/apis/site/v2/sports/soccer/{codigo_liga}/teams/{team_id}/schedule"
+        try:
+            resp = requests.get(url, timeout=12).json()
+            filas = []
+            for ev in resp.get("events", []):
+                comp = ev.get("competitions", [{}])[0]
+                estado = comp.get("status", {}).get("type", {}).get("completed", False)
+                if not estado:
+                    continue
+                competidores = comp.get("competitors", [])
+                if len(competidores) < 2:
+                    continue
+                
+                eq_propio = next((c for c in competidores if str(c.get("id")) == str(team_id)), None)
+                eq_rival = next((c for c in competidores if str(c.get("id")) != str(team_id)), None)
+                if not eq_propio or not eq_rival:
+                    continue
+
+                g_favor = int(float(eq_propio.get("score", {}).get("value", 0)))
+                g_contra = int(float(eq_rival.get("score", {}).get("value", 0)))
+                
+                # Intentamos extraer goles del primer tiempo (linescores) si están disponibles
+                ls_propio = eq_propio.get("linescores", [])
+                ls_rival = eq_rival.get("linescores", [])
+                g_ht_propio = int(float(ls_propio[0].get("value", 0))) if ls_propio else None
+                g_ht_rival = int(float(ls_rival[0].get("value", 0))) if ls_rival else None
+                g_ht_total = (g_ht_propio + g_ht_rival) if (g_ht_propio is not None and g_ht_rival is not None) else None
+
+                condicion = "Local" if eq_propio.get("homeAway") == "home" else "Visitante"
+                rival_abr = eq_rival.get("team", {}).get("abbreviation", eq_rival.get("team", {}).get("shortDisplayName", "Rival"))
+                
+                filas.append({
+                    "Fecha": ev.get("date", "")[:10],
+                    "Rival": rival_abr,
+                    "Condicion": condicion,
+                    "GF": g_favor,
+                    "GC": g_contra,
+                    "Total_Goles": g_favor + g_contra,
+                    "Goles_1T": g_ht_total if g_ht_total is not None else 0,
+                    "Tiene_1T": g_ht_total is not None,
+                    "BTTS": 1 if (g_favor > 0 and g_contra > 0) else 0,
+                    "Resultado": f"{g_favor}-{g_contra}"
+                })
+            df = pd.DataFrame(filas)
+            return df.iloc[::-1].reset_index(drop=True) if not df.empty else df
+        except Exception:
+            return pd.DataFrame()
+
+    col_f1, col_f2, col_f3, col_f4 = st.columns([2, 2, 2, 1.5])
+    with col_f1:
+        liga_sel = st.selectbox("Competición / Liga:", list(ligas_espn.keys()))
+    
+    dict_equipos = obtener_equipos_liga_futbol(ligas_espn[liga_sel])
+    nombres_eq = sorted(list(dict_equipos.keys()))
+
+    with col_f2:
+        equipo_sel = st.selectbox("Club / Equipo:", nombres_eq) if nombres_eq else st.selectbox("Club:", ["Sin datos"])
+    with col_f3:
+        mercado_fut = st.selectbox("Mercado a Evaluar:", [
+            "Total Goles Partido (Over)",
+            "Goles 1ª Mitad - HT (Over)",
+            "Goles del Equipo (Over)",
+            "Ambos Equipos Marcan (BTTS Sí)"
+        ])
+    with col_f4:
+        if "BTTS" in mercado_fut:
+            linea_fut = 0.5
+            st.number_input("Línea (BTTS = 1):", value=0.5, disabled=True)
+        else:
+            def_linea = 0.5 if "1ª Mitad" in mercado_fut else (1.5 if "Equipo" in mercado_fut else 2.5)
+            linea_fut = st.number_input("Línea de Goles:", min_value=0.5, max_value=5.5, value=def_linea, step=1.0, key=f"fut_{equipo_sel}_{mercado_fut}")
+
+    if nombres_eq and equipo_sel in dict_equipos:
+        info_eq = dict_equipos[equipo_sel]
+        with st.spinner(f"Descargando historial de {equipo_sel}..."):
+            df_fut = obtener_historial_equipo_futbol(ligas_espn[liga_sel], info_eq["id"])
+
+        if df_fut.empty:
+            st.warning("No se encontraron partidos finalizados recientes para este club en la temporada actual.")
+        else:
+            # Encabezado con escudo del club
+            c_escudo, c_info_f = st.columns([1, 6])
+            with c_escudo:
+                if info_eq["logo"]:
+                    st.image(info_eq["logo"], width=85)
+            with c_info_f:
+                st.markdown(f"### **{equipo_sel}**")
+                st.caption(f"{liga_sel} | Mercado evaluado: **{mercado_fut} ({linea_fut})**")
+
+            # Filtros interactivos
+            ff1, ff2 = st.columns(2)
+            with ff1:
+                tramo_fut = st.selectbox("Muestra de partidos:", ["Últimos 10", "Últimos 5", "Últimos 15", "Toda la Temporada"], key="tramo_fut")
+            with ff2:
+                cond_fut = st.selectbox("Condición:", ["Todos", "Local", "Visitante"], key="cond_fut")
+
+            df_f_filt = df_fut.copy()
+            if "1ª Mitad" in mercado_fut and df_f_filt["Tiene_1T"].any():
+                df_f_filt = df_f_filt[df_f_filt["Tiene_1T"]]
+            if cond_fut != "Todos":
+                df_f_filt = df_f_filt[df_f_filt["Condicion"] == cond_fut]
+
+            n_lim_f = {"Últimos 10": 10, "Últimos 5": 5, "Últimos 15": 15, "Toda la Temporada": len(df_f_filt)}[tramo_fut]
+            df_f_plot = df_f_filt.head(n_lim_f).iloc[::-1]
+
+            mapa_col_fut = {
+                "Total Goles Partido (Over)": "Total_Goles",
+                "Goles 1ª Mitad - HT (Over)": "Goles_1T",
+                "Goles del Equipo (Over)": "GF",
+                "Ambos Equipos Marcan (BTTS Sí)": "BTTS"
+            }
+            col_f_act = mapa_col_fut[mercado_fut]
+
+            if df_f_plot.empty:
+                st.info("No hay partidos disponibles con los filtros seleccionados.")
+            else:
+                aciertos_f = (df_f_plot[col_f_act] > linea_fut).sum()
+                tot_f = len(df_f_plot)
+                pct_f = (aciertos_f / tot_f) * 100
+                prom_f = df_f_plot[col_f_act].mean()
+
+                # Cuota Ponderada (50% L5 + 30% L10 + 20% Temp)
+                p5_f = (df_f_filt[col_f_act].head(5) > linea_fut).mean() * 100
+                p10_f = (df_f_filt[col_f_act].head(10) > linea_fut).mean() * 100
+                pt_f = (df_f_filt[col_f_act] > linea_fut).mean() * 100
+                prob_pond_f = (0.50 * p5_f) + (0.30 * p10_f) + (0.20 * pt_f)
+                cuota_pond_f = round(100 / prob_pond_f, 2) if prob_pond_f > 0 else 0
+
+                m1, m2, m3, m4 = st.columns(4)
+                m1.metric("ACERTÓ (HIT RATE)", f"{pct_f:.0f}%", delta=f"{aciertos_f} de {tot_f} partidos")
+                m2.metric("CUOTA PONDERADA", f"{cuota_pond_f:.2f}" if cuota_pond_f else "-", delta=f"Prob. pond: {prob_pond_f:.0f}%")
+                m3.metric("PROM. GOLES FAVOR", f"{df_f_plot['GF'].mean():.2f}")
+                m4.metric("PROM. GOLES CONTRA", f"{df_f_plot['GC'].mean():.2f}")
+
+                # Gráfico de barras Verde / Rojo
+                colores_f = ['#00E676' if v > linea_fut else '#FF5252' for v in df_f_plot[col_f_act]]
+                etiquetas_f = [f"{r['Fecha'][5:]}<br>{'vs' if r['Condicion']=='Local' else '@'} {r['Rival']}<br>({r['Resultado']})" for _, r in df_f_plot.iterrows()]
+
+                fig_f = go.Figure()
+                fig_f.add_trace(go.Bar(
+                    x=etiquetas_f,
+                    y=df_f_plot[col_f_act],
+                    marker_color=colores_f,
+                    text=df_f_plot[col_f_act],
+                    textposition='inside',
+                    insidetextanchor='start',
+                    textfont=dict(color='white', size=15, family='Arial Black')
+                ))
+                fig_f.add_hline(
+                    y=linea_fut,
+                    line_dash="dash",
+                    line_color="#D4AF37",
+                    line_width=2,
+                    annotation_text=f"Línea: {linea_fut}",
+                    annotation_position="top left"
+                )
+                fig_f.update_layout(
+                    template="plotly_dark",
+                    paper_bgcolor="rgba(0,0,0,0)",
+                    plot_bgcolor="rgba(0,0,0,0)",
+                    height=360,
+                    margin=dict(l=20, r=20, t=30, b=50),
+                    xaxis=dict(showgrid=False),
+                    yaxis=dict(showgrid=True, gridcolor="#262730", dtick=1),
+                    showlegend=False
+                )
+                st.plotly_chart(fig_f, use_container_width=True)
+
+                # Fila de porcentajes por tramo
+                t_f1, t_f2, t_f3 = st.columns(3)
+                t_f1.metric("Últimos 5 (L5)", f"{p5_f:.0f}%")
+                t_f2.metric("Últimos 10 (L10)", f"{p10_f:.0f}%")
+                t_f3.metric("Toda la Temporada", f"{pt_f:.0f}%")
+
+                st.markdown("### 🤖 Evaluación Estadística con IA (Fútbol)")
+                if st.button("Analizar Tendencia del Club con IA", type="primary", key="btn_ia_fut"):
+                    with st.spinner("Evaluando perfil ofensivo y defensivo..."):
+                        prompt_f = (
+                            f"Actúa como analista estadístico de fútbol de LR Sports Analytics. Evalúa objetivamente los datos de "
+                            f"{equipo_sel} ({liga_sel}, filtro {cond_fut}) para el mercado {mercado_fut} con línea {linea_fut}. "
+                            f"Hit Rate muestra actual ({tot_f} partidos): {pct_f:.1f}% ({aciertos_f}/{tot_f}). "
+                            f"Probabilidad Ponderada: {prob_pond_f:.1f}% (Cuota Justa Ponderada: {cuota_pond_f}). "
+                            f"Promedio Goles a Favor: {df_f_plot['GF'].mean():.2f} | Goles en Contra: {df_f_plot['GC'].mean():.2f}. "
+                            f"Tramos: L5={p5_f:.0f}%, L10={p10_f:.0f}%, Temporada={pt_f:.0f}%. "
+                            f"Resume en 3 viñetas breves: 1) Probabilidad estimada y cuota de referencia, 2) Fortaleza estadística observada, "
+                            f"3) Riesgos o varianza a considerar antes del encuentro."
+                        )
+                        st.info(consultar_ia_segura(prompt_f))
+
+                with st.expander("📋 Ver Historial Detallado de Partidos"):
+                    st.dataframe(
+                        df_f_plot.iloc[::-1][["Fecha", "Condicion", "Rival", "Resultado", "GF", "GC", "Total_Goles", "Goles_1T"]],
+                        use_container_width=True,
+                        hide_index=True
+                    )
 
 with tab_tenis:
     st.subheader("🎾 Tenis ATP & WTA: Duración (2 vs. 3 Sets) y Cuotas")

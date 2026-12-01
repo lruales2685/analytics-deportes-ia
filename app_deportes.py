@@ -492,7 +492,10 @@ with tab_futbol:
                 if comp.get("status", {}).get("type", {}).get("completed", False):
                     eventos_jugados.append((ev, comp))
 
-            # Tomamos los últimos 25 partidos finalizados para calcular L5, L10, L20 y Temp con rapidez
+            # Ordenamos cronológicamente por fecha real (de más antiguo a más reciente)
+            eventos_jugados.sort(key=lambda x: x[0].get("date", ""))
+
+            # Ahora sí tomamos los últimos 25 partidos reales hasta hoy
             ultimos_eventos = eventos_jugados[-25:]
 
             def procesar_partido_ht(item):

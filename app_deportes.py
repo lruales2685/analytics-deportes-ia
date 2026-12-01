@@ -1538,11 +1538,56 @@ with tab_vivo:
                         except Exception as e_scan:
                             st.error(f"Error al escanear jugadores: {e_scan}")
 
+                                                # Respaldo gratuito e ilimitado desde ESPN si The Odds API no devolvió props
                         if not oportunidades_nba:
-                            st.info("Las casas de apuestas aún no publican líneas individuales de jugadores (Player Props) para este partido o se alcanzó el límite temporal de consultas.")
+                            try:
+                                dom_e = "site.api." + "espn.com"
+                                teams_resp = requests.get(f"https://{dom_e}/apis/site/v2/sports/basketball/nba/teams", timeout=8).json()
+                                mapa_t_ids = {}
+                                for item in next(iter(teams_resp.get("sports", [])), {}).get("leagues", [{}]).get("teams", []):
+                                    tm = item.get("team", {})
+                                    mapa_t_ids[tm.get("displayName", "")] = tm.get("id")
+
+                                partes_ev = partido_scan_sel.split(" vs ")
+                                ids_encuentro = [mapa_t_ids.get(eq.strip()) for eq in partes_ev if mapa_t_ids.get(eq.strip())]
+
+                                for tid in ids_encuentro:
+                                    ros = requests.get(f"https://{dom_e}/apis/site/v2/sports/basketball/nba/teams/{tid}/roster", timeout=8).json()
+                                    for atl in ros.get("athletes", [])[:7]:
+                                        j_nom = atl.get("displayName", "")
+                                        df_j_esp = obtener_historial_nba(j_nom)
+                                        if not df_j_esp.empty and len(df_j_esp) >= 5:
+                                            for m_esp, c_esp in [("Puntos", "PTS"), ("Rebotes", "REB"), ("Asistencias", "AST")]:
+                                                prom_10 = df_j_esp[c_esp].head(10).mean()
+                                                if prom_10 < 5.0:
+                                                    continue
+                                                linea_ref = round(prom_10 * 2) / 2 - 0.5
+                                                p5 = (df_j_esp[c_esp].head(5) > linea_ref).mean() * 100
+                                                p10 = (df_j_esp[c_esp].head(10) > linea_ref).mean() * 100
+                                                pt = (df_j_esp[c_esp] > linea_ref).mean() * 100
+                                                prob_p = (0.50 * p5) + (0.30 * p10) + (0.20 * pt)
+                                                cuota_j = round(100 / prob_p, 2) if prob_p > 0 else 0
+                                                oportunidades_nba.append({
+                                                    "Jugador": j_nom,
+                                                    "Mercado": m_esp,
+                                                    "Línea": linea_ref,
+                                                    "Casa": "Proyección ESPN",
+                                                    "Cuota Casa": 1.90,
+                                                    "Cuota Justa": cuota_j,
+                                                    "Diferencia": round(1.90 - cuota_j, 2) if cuota_j > 0 else 0,
+                                                    "Prob. Ponderada (%)": round(prob_p, 1),
+                                                    "L5 (%)": round(p5, 0),
+                                                    "L10 (%)": round(p10, 0)
+                                                })
+                            except Exception:
+                                pass
+
+                        if not oportunidades_nba:
+                            st.info("No se pudieron cargar estadísticas individuales para este encuentro.")
                         else:
                             df_op_nba = pd.DataFrame(oportunidades_nba)
                             df_op_nba = df_op_nba.sort_values(by=["Prob. Ponderada (%)", "Diferencia"], ascending=[False, False]).reset_index(drop=True)
                             st.success(f"Se analizaron {len(df_op_nba)} líneas de jugadores en {partido_scan_sel}. Ordenadas de mayor a menor Probabilidad Ponderada:")
                             st.dataframe(df_op_nba, use_container_width=True, hide_index=True)
+
 

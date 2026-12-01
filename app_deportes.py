@@ -1061,7 +1061,7 @@ with tab_tenis:
                 for col_tg, df_tg, nom_tg in [(tg1, df_t1.head(10).iloc[::-1], jug1_sel), (tg2, df_t2.head(10).iloc[::-1], jug2_sel)]:
                     with col_tg:
                         colores_tg = ['#00E676' if v == 1 else '#FF5252' for v in df_tg[col_objetivo]]
-                        etq_tg = [f"{r['Fecha'][5:]}<br>{r['Rival']}<br>({r['Marcador_Sets']})" for _, r in df_tg.iterrows()]
+                        etq_tg = [f"{r['Fecha'][5:]}<br>{r['Rival'][:8]}<br>({r['Marcador_Sets']})" for _, r in df_tg.iterrows()]
                         fig_tg = go.Figure()
                         fig_tg.add_trace(go.Bar(
                             x=etq_tg, y=df_tg["Sets_Total"], marker_color=colores_tg,
@@ -1071,7 +1071,9 @@ with tab_tenis:
                         fig_tg.update_layout(
                             title=f"Últimos 10 Partidos (Sets): {nom_tg}",
                             template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-                            height=300, margin=dict(l=10, r=10, t=40, b=40), yaxis=dict(dtick=1, range=[0, 3.5])
+                            height=300, margin=dict(l=10, r=10, t=40, b=45),
+                            xaxis=dict(tickangle=0, tickfont=dict(size=10)),
+                            yaxis=dict(dtick=1, range=[0, 3.5])
                         )
                         st.plotly_chart(fig_tg, use_container_width=True)
 

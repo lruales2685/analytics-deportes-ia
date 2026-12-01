@@ -573,7 +573,7 @@ with tab_futbol:
             if ev.get("id") not in vistos:
                 vistos.add(ev.get("id"))
                 unicos.append((ev, comp))
-        unicos.sort(key=lambda x: x.get("date", ""), reverse=True)
+        unicos.sort(key=lambda x: next(iter(x)).get("date", ""), reverse=True)
         muestra_h2h = unicos[:max_partidos]
 
         def extraer_h2h_item(item):

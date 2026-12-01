@@ -1426,4 +1426,123 @@ with tab_vivo:
                         f"3) Recomendación metodológica sobre qué partidos conviene auditar a fondo en las pestañas individuales."
                     )
                     st.info(consultar_ia_segura(prompt_v))
+            if "NBA" in dep_cart_sel:
+                st.markdown("---")
+                st.markdown("### 🏀 Escáner Automático de Jugadores NBA (Mejores Opciones por Partido)")
+                partidos_nba_lista = df_v_filt["Evento"].tolist()
+                partido_scan_sel = st.selectbox("Selecciona el partido de hoy para auditar sus jugadores:", partidos_nba_lista, key="scan_nba_partido")
+
+                @st.cache_data(ttl=3600)
+                def obtener_historial_nba(nombre_jugador):
+                    import unicodedata
+                    def norm(t):
+                        return ''.join(c for c in unicodedata.normalize('NFD', str(t)) if unicodedata.category(c) != 'Mn').lower().strip()
+                    objetivo = norm(nombre_jugador)
+                    dom = "site.api." + "espn.com"
+                    try:
+                        # Buscamos el ID del jugador en ESPN NBA
+                        busq = requests.get(f"https://{dom}/apis/common/v3/search", params={"query": nombre_jugador, "limit": 5, "type": "player"}, timeout=6).json()
+                        pid = None
+                        for item in busq.get("items", []):
+                            if item.get("league") == "nba" and (objetivo in norm(item.get("displayName", "")) or norm(item.get("displayName", "")) in objetivo):
+                                pid = item.get("id")
+                                break
+                        if not pid:
+                            return pd.DataFrame()
+                        # Descargamos su registro de partidos de la temporada
+                        gl = requests.get(f"https://{dom}/apis/common/v3/sports/basketball/nba/athletes/{pid}/gamelog", timeout=8).json()
+                        nombres_cols = [c.lower() for c in gl.get("names", [])]
+                        idx_pts = nombres_cols.index("pts") if "pts" in nombres_cols else -1
+                        idx_reb = nombres_cols.index("reb") if "reb" in nombres_cols else -1
+                        idx_ast = nombres_cols.index("ast") if "ast" in nombres_cols else -1
+                        filas_g = []
+                        for st_tipo in gl.get("seasonTypes", []):
+                            for cat in st_tipo.get("categories", []):
+                                for ev in cat.get("events", []):
+                                    stats = ev.get("stats", [])
+                                    if len(stats) > max(idx_pts, idx_reb, idx_ast) and idx_pts >= 0:
+                                        filas_g.append({
+                                            "PTS": float(stats[idx_pts]),
+                                            "REB": float(stats[idx_reb]) if idx_reb >= 0 else 0.0,
+                                            "AST": float(stats[idx_ast]) if idx_ast >= 0 else 0.0
+                                        })
+                        return pd.DataFrame(filas_g)
+                    except Exception:
+                        return pd.DataFrame()
+
+                if st.button("Escanear Mejores Opciones de Jugadores (Puntos / Rebotes / Asistencias)", type="primary", key="btn_scan_props_nba"):
+                    with st.spinner(f"Auditando líneas de jugadores y promedios reales para {partido_scan_sel}..."):
+                        api_key_s = st.secrets.get("ODDS_API_KEY", "")
+                        dom_odds_s = "api." + "the-odds-api.com"
+                        oportunidades_nba = []
+
+                        try:
+                            evs_nba = requests.get(f"https://{dom_odds_s}/v4/sports/basketball_nba/odds/", params={"apiKey": api_key_s, "regions": "us,eu", "markets": "h2h"}, timeout=10).json()
+                            ev_match_id = next((e["id"] for e in evs_nba if f"{e.get('home_team')} vs {e.get('away_team')}" == partido_scan_sel), None)
+
+                            if ev_match_id:
+                                props_ev = requests.get(
+                                    f"https://{dom_odds_s}/v4/sports/basketball_nba/events/{ev_match_id}/odds",
+                                    params={"apiKey": api_key_s, "regions": "us,eu", "markets": "player_points,player_rebounds,player_assists", "oddsFormat": "decimal"},
+                                    timeout=12
+                                ).json()
+
+                                mapa_mkt_esp = {"player_points": ("Puntos", "PTS"), "player_rebounds": ("Rebotes", "REB"), "player_assists": ("Asistencias", "AST")}
+                                bms_p = sorted(props_ev.get("bookmakers", []), key=lambda b: 0 if "bet365" in b.get("key", "").lower() else 1)
+
+                                vistos_prop = set()
+                                for bm in bms_p:
+                                    for m in bm.get("markets", []):
+                                        m_key = m.get("key")
+                                        if m_key not in mapa_mkt_esp:
+                                            continue
+                                        nom_mkt, col_stat = mapa_mkt_esp[m_key]
+                                        for out in m.get("outcomes", []):
+                                            if out.get("name") != "Over":
+                                                continue
+                                            jug_nom = out.get("description", "")
+                                            clave_p = (jug_nom, m_key)
+                                            if not jug_nom or clave_p in vistos_prop:
+                                                continue
+                                            vistos_prop.add(clave_p)
+
+                                            linea_p = float(out.get("point", 0))
+                                            cuota_p = float(out.get("price", 0))
+                                            prob_imp_p = round(100 / cuota_p, 1) if cuota_p > 0 else 0
+
+                                            # Consultamos el historial real del jugador usando la función ya existente de NBA
+                                            try:
+                                                df_j_scan = obtener_historial_nba(jug_nom)
+                                                if not df_j_scan.empty and col_stat in df_j_scan.columns:
+                                                    p5_j = (df_j_scan[col_stat].head(5) > linea_p).mean() * 100
+                                                    p10_j = (df_j_scan[col_stat].head(10) > linea_p).mean() * 100
+                                                    pt_j = (df_j_scan[col_stat] > linea_p).mean() * 100
+                                                    prob_pond_j = (0.50 * p5_j) + (0.30 * p10_j) + (0.20 * pt_j)
+                                                    cuota_justa_j = round(100 / prob_pond_j, 2) if prob_pond_j > 0 else 0
+                                                    margen_j = round(cuota_p - cuota_justa_j, 2) if cuota_justa_j > 0 else -99
+
+                                                    oportunidades_nba.append({
+                                                        "Jugador": jug_nom,
+                                                        "Mercado": nom_mkt,
+                                                        "Línea": linea_p,
+                                                        "Casa": bm.get("title", "Casa"),
+                                                        "Cuota Casa": cuota_p,
+                                                        "Cuota Justa": cuota_justa_j,
+                                                        "Diferencia": margen_j,
+                                                        "Prob. Ponderada (%)": round(prob_pond_j, 1),
+                                                        "L5 (%)": round(p5_j, 0),
+                                                        "L10 (%)": round(p10_j, 0)
+                                                    })
+                                            except Exception:
+                                                continue
+                        except Exception as e_scan:
+                            st.error(f"Error al escanear jugadores: {e_scan}")
+
+                        if not oportunidades_nba:
+                            st.info("Las casas de apuestas aún no publican líneas individuales de jugadores (Player Props) para este partido o se alcanzó el límite temporal de consultas.")
+                        else:
+                            df_op_nba = pd.DataFrame(oportunidades_nba)
+                            df_op_nba = df_op_nba.sort_values(by=["Prob. Ponderada (%)", "Diferencia"], ascending=[False, False]).reset_index(drop=True)
+                            st.success(f"Se analizaron {len(df_op_nba)} líneas de jugadores en {partido_scan_sel}. Ordenadas de mayor a menor Probabilidad Ponderada:")
+                            st.dataframe(df_op_nba, use_container_width=True, hide_index=True)
 

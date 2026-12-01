@@ -432,11 +432,12 @@ with tab_futbol:
         try:
             resp = requests.get(url, timeout=10).json()
             equipos = {}
-            for item in resp.get("sports", [{}]).get("leagues", [{}]).get("teams", []):
+            primer_sport = next(iter(resp.get("sports", [])), {})
+            primera_liga = next(iter(primer_sport.get("leagues", [])), {})
+            for item in primera_liga.get("teams", []):
                 t = item.get("team", {})
-                logos = t.get("logos", [])
-                logo_url = logos.get("href", "") if logos else ""
-                equipos[t.get("displayName")] = {"id": t.get("id"), "logo": logo_url}
+                primer_logo = next(iter(t.get("logos", [])), {})
+                equipos[t.get("displayName")] = {"id": t.get("id"), "logo": primer_logo.get("href", "")}
             return equipos
         except Exception:
             return {}
@@ -449,7 +450,7 @@ with tab_futbol:
             resp = requests.get(url, timeout=12).json()
             filas = []
             for ev in resp.get("events", []):
-                comp = ev.get("competitions", [{}])
+                comp = next(iter(ev.get("competitions", [])), {})
                 if not comp.get("status", {}).get("type", {}).get("completed", False):
                     continue
                 competidores = comp.get("competitors", [])
@@ -460,8 +461,8 @@ with tab_futbol:
                 if not eq_propio or not eq_rival:
                     continue
 
-                ls_propio = eq_propio.get("linescores", [])
-                ls_rival = eq_rival.get("linescores", [])
+                ls_propio = next(iter(eq_propio.get("linescores", [])), None)
+                ls_rival = next(iter(eq_rival.get("linescores", [])), None)
                 if not ls_propio or not ls_rival:
                     continue
 
@@ -483,7 +484,7 @@ with tab_futbol:
             return df.iloc[::-1].reset_index(drop=True) if not df.empty else df
         except Exception:
             return pd.DataFrame()
-
+    
     @st.cache_data(ttl=1800)
     def buscar_cuota_over15_ht(deporte_odds, equipo_local, equipo_visita):
         api_key = st.secrets.get("ODDS_API_KEY", "")

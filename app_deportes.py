@@ -1471,22 +1471,19 @@ with tab_vivo:
                         return pd.DataFrame()
 
                 if st.button("Escanear Mejores Opciones de Jugadores (Puntos / Rebotes / Asistencias)", type="primary", key="btn_scan_props_nba"):
-                    from nba_api.stats.endpoints import playergamelog
-                    from nba_api.stats.static import players as nba_players_static
-                    import time
-
-                    with st.spinner(f"Auditando jugadores y estadísticas oficiales NBA para {partido_scan_sel}..."):
+                    from concurrent.futures import ThreadPoolExecutor
+                    with st.spinner(f"Auditando plantillas y promedios reales para {partido_scan_sel}..."):
                         api_key_s = st.secrets.get("ODDS_API_KEY", "")
                         dom_odds_s = "api." + "the-odds-api.com"
                         dom_e = "site.api." + "espn.com"
+                        dom_web = "site.web.api." + "espn.com"
                         oportunidades_nba = []
                         partes_ev = [p.strip() for p in partido_scan_sel.split(" vs ")]
                         eq_a_busq = partes_ev[0].lower() if partes_ev else ""
                         eq_b_busq = partes_ev[-1].lower() if len(partes_ev) > 1 else ""
 
-                        # 1. Descargamos cuotas reales en vivo de jugadores si están publicadas en The Odds API
+                        # 1. Intentamos descargar cuotas reales en vivo si están publicadas en The Odds API
                         mapa_cuotas_vivo = {}
-                        jugadores_con_cuota = set()
                         if api_key_s:
                             try:
                                 evs_nba = requests.get(f"https://{dom_odds_s}/v4/sports/basketball_nba/odds/", params={"apiKey": api_key_s, "regions": "us,uk,eu", "markets": "h2h"}, timeout=8).json()
@@ -1509,100 +1506,101 @@ with tab_vivo:
                                             mk = m.get("key")
                                             for out in m.get("outcomes", []):
                                                 if out.get("name") == "Over":
-                                                    j_desc = out.get("description", "")
-                                                    clave_c = (j_desc.lower(), mk)
-                                                    if j_desc and clave_c not in mapa_cuotas_vivo:
+                                                    clave_c = (out.get("description", "").lower(), mk)
+                                                    if clave_c not in mapa_cuotas_vivo:
                                                         mapa_cuotas_vivo[clave_c] = (float(out.get("point", 0)), float(out.get("price", 0)), bm.get("title", "Casa"))
-                                                        jugadores_con_cuota.add(j_desc)
                             except Exception:
                                 pass
 
-                        # 2. Obtenemos la lista de jugadores a evaluar (desde cuotas en vivo o desde rosters oficiales de ESPN)
-                        lista_nombres_eval = list(jugadores_con_cuota)
-                        if not lista_nombres_eval:
-                            try:
-                                teams_resp = requests.get(f"https://{dom_e}/apis/site/v2/sports/basketball/nba/teams", timeout=8).json()
-                                primer_sp = next(iter(teams_resp.get("sports", [])), {})
-                                primera_lg = next(iter(primer_sp.get("leagues", [])), {})
-                                ids_encuentro = []
-                                for item in primera_lg.get("teams", []):
-                                    tm = item.get("team", {})
-                                    d_nom = tm.get("displayName", "").lower()
-                                    s_nom = tm.get("shortDisplayName", "").lower()
-                                    if (eq_a_busq and (eq_a_busq in d_nom or s_nom in eq_a_busq)) or (eq_b_busq and (eq_b_busq in d_nom or s_nom in eq_b_busq)):
-                                        ids_encuentro.append(tm.get("id"))
+                        # 2. Descargamos las plantillas y gamelogs reales desde ://espn.com
+                        try:
+                            teams_resp = requests.get(f"https://{dom_e}/apis/site/v2/sports/basketball/nba/teams", timeout=8).json()
+                            primer_sp = next(iter(teams_resp.get("sports", [])), {})
+                            primera_lg = next(iter(primer_sp.get("leagues", [])), {})
+                            ids_encuentro = []
+                            for item in primera_lg.get("teams", []):
+                                tm = item.get("team", {})
+                                d_nom = tm.get("displayName", "").lower()
+                                s_nom = tm.get("shortDisplayName", "").lower()
+                                if (eq_a_busq and (eq_a_busq in d_nom or s_nom in eq_a_busq)) or (eq_b_busq and (eq_b_busq in d_nom or s_nom in eq_b_busq)):
+                                    ids_encuentro.append(tm.get("id"))
 
-                                for tid in ids_encuentro:
-                                    ros = requests.get(f"https://{dom_e}/apis/site/v2/sports/basketball/nba/teams/{tid}/roster", timeout=8).json()
-                                    for elem in ros.get("athletes", []):
-                                        if isinstance(elem, dict) and "items" in elem:
-                                            for atl in elem["items"][:5]:
-                                                if atl.get("displayName"):
-                                                    lista_nombres_eval.append(atl["displayName"])
-                                        elif isinstance(elem, dict) and elem.get("displayName"):
-                                            lista_nombres_eval.append(elem["displayName"])
-                            except Exception:
-                                pass
+                            jugadores_partido = []
+                            for tid in ids_encuentro:
+                                ros = requests.get(f"https://{dom_e}/apis/site/v2/sports/basketball/nba/teams/{tid}/roster", timeout=8).json()
+                                for elem in ros.get("athletes", []):
+                                    if isinstance(elem, dict) and "items" in elem:
+                                        jugadores_partido.extend(elem["items"][:6])
+                                    elif isinstance(elem, dict) and "id" in elem:
+                                        jugadores_partido.append(elem)
 
-                        # 3. Consultamos las estadísticas oficiales en nba_api para cada jugador
-                        todos_nba_activos = nba_players_static.get_active_players()
-                        mapa_nba_ids = {p["full_name"].lower(): p["id"] for p in todos_nba_activos}
+                            def auditar_jugador_espn_web(atl):
+                                pid = atl.get("id")
+                                j_nom = atl.get("displayName", "")
+                                if not pid or not j_nom:
+                                    return []
+                                res_j = []
+                                try:
+                                    gl = requests.get(f"https://{dom_web}/apis/common/v3/sports/basketball/nba/athletes/{pid}/gamelog", timeout=8).json()
+                                    etiquetas = [str(c).upper() for c in gl.get("labels", []) or gl.get("names", [])]
+                                    if "PTS" not in etiquetas:
+                                        return []
+                                    i_pts = etiquetas.index("PTS")
+                                    i_reb = etiquetas.index("REB") if "REB" in etiquetas else -1
+                                    i_ast = etiquetas.index("AST") if "AST" in etiquetas else -1
+                                    filas_g = []
+                                    for st_t in gl.get("seasonTypes", []):
+                                        for cat in st_t.get("categories", []):
+                                            for ev in cat.get("events", []):
+                                                sts = ev.get("stats", [])
+                                                if len(sts) > max(i_pts, i_reb, i_ast):
+                                                    filas_g.append({
+                                                        "PTS": float(sts[i_pts]),
+                                                        "REB": float(sts[i_reb]) if i_reb >= 0 else 0.0,
+                                                        "AST": float(sts[i_ast]) if i_ast >= 0 else 0.0
+                                                    })
+                                    df_g = pd.DataFrame(filas_g)
+                                    if len(df_g) < 5:
+                                        return []
 
-                        vistos_j = set()
-                        cabeceras_nba = {
-                            "Host": "://nba.com",
-                            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-                            "Accept": "application/json, text/plain, */*",
-                            "Accept-Language": "en-US,en;q=0.9",
-                            "Referer": "https://nba.com",
-                            "Origin": "https://nba.com",
-                            "Connection": "keep-alive"
-                        }
-                        for j_nom in lista_nombres_eval[:16]:
-                            if j_nom.lower() in vistos_j:
-                                continue
-                            vistos_j.add(j_nom.lower())
-                            nba_pid = mapa_nba_ids.get(j_nom.lower())
-                            if not nba_pid:
-                                continue
-                            try:
-                                log_p = playergamelog.PlayerGameLog(player_id=nba_pid, headers=cabeceras_nba, timeout=10)
-                                df_g = next(iter(log_p.get_data_frames()), pd.DataFrame())
-                                time.sleep(0.25)
-                                if df_g.empty or len(df_g) < 5:
-                                    continue
+                                    for m_esp, c_esp, m_api in [("Puntos", "PTS", "player_points"), ("Rebotes", "REB", "player_rebounds"), ("Asistencias", "AST", "player_assists")]:
+                                        prom_10 = df_g[c_esp].head(10).mean()
+                                        info_vivo = mapa_cuotas_vivo.get((j_nom.lower(), m_api))
+                                        if info_vivo:
+                                            linea_ref, cuota_ref, casa_ref = info_vivo
+                                        else:
+                                            if prom_10 < 5.0:
+                                                continue
+                                            linea_ref = round(prom_10 * 2) / 2 - 0.5
+                                            cuota_ref, casa_ref = 1.90, "Línea Proyectada ESPN"
 
-                                for m_esp, c_esp, m_api in [("Puntos", "PTS", "player_points"), ("Rebotes", "REB", "player_rebounds"), ("Asistencias", "AST", "player_assists")]:
-                                    prom_10 = df_g[c_esp].head(10).mean()
-                                    info_vivo = mapa_cuotas_vivo.get((j_nom.lower(), m_api))
-                                    if info_vivo:
-                                        linea_ref, cuota_ref, casa_ref = info_vivo
-                                    else:
-                                        if prom_10 < 5.0:
-                                            continue
-                                        linea_ref = round(prom_10 * 2) / 2 - 0.5
-                                        cuota_ref, casa_ref = 1.90, "Línea Proyectada NBA"
+                                        p5 = (df_g[c_esp].head(5) > linea_ref).mean() * 100
+                                        p10 = (df_g[c_esp].head(10) > linea_ref).mean() * 100
+                                        pt = (df_g[c_esp] > linea_ref).mean() * 100
+                                        prob_p = (0.50 * p5) + (0.30 * p10) + (0.20 * pt)
+                                        cuota_j = round(100 / prob_p, 2) if prob_p > 0 else 0
 
-                                    p5 = (df_g[c_esp].head(5) > linea_ref).mean() * 100
-                                    p10 = (df_g[c_esp].head(10) > linea_ref).mean() * 100
-                                    pt = (df_g[c_esp] > linea_ref).mean() * 100
-                                    prob_p = (0.50 * p5) + (0.30 * p10) + (0.20 * pt)
-                                    cuota_j = round(100 / prob_p, 2) if prob_p > 0 else 0
+                                        res_j.append({
+                                            "Jugador": j_nom,
+                                            "Mercado": m_esp,
+                                            "Línea": linea_ref,
+                                            "Fuente / Casa": casa_ref,
+                                            "Cuota": cuota_ref,
+                                            "Cuota Justa": cuota_j,
+                                            "Diferencia": round(cuota_ref - cuota_j, 2) if cuota_j > 0 else 0,
+                                            "Prob. Ponderada (%)": round(prob_p, 1),
+                                            "L5 (%)": round(p5, 0),
+                                            "L10 (%)": round(p10, 0)
+                                        })
+                                except Exception:
+                                    pass
+                                return res_j
 
-                                    oportunidades_nba.append({
-                                        "Jugador": j_nom,
-                                        "Mercado": m_esp,
-                                        "Línea": linea_ref,
-                                        "Fuente / Casa": casa_ref,
-                                        "Cuota": cuota_ref,
-                                        "Cuota Justa": cuota_j,
-                                        "Diferencia": round(cuota_ref - cuota_j, 2) if cuota_j > 0 else 0,
-                                        "Prob. Ponderada (%)": round(prob_p, 1),
-                                        "L5 (%)": round(p5, 0),
-                                        "L10 (%)": round(p10, 0)
-                                    })
-                            except Exception:
-                                continue
+                            with ThreadPoolExecutor(max_workers=10) as ex:
+                                for lista_r in ex.map(auditar_jugador_espn_web, jugadores_partido[:18]):
+                                    oportunidades_nba.extend(lista_r)
+                        except Exception:
+                            pass
 
                         if not oportunidades_nba:
                             st.info("No se pudieron descargar estadísticas de los jugadores para este encuentro.")

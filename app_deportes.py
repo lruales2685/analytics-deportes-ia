@@ -141,10 +141,10 @@ with tab_nba:
         url_foto_nba = f"https://nba.com{player_id}.png"
         try:
             log = playergamelog.PlayerGameLog(player_id=player_id, headers=cabeceras_nba, timeout=10)
-            df = log.get_data_frames()
+            df = log.get_data_frames()[0]
             info = commonplayerinfo.CommonPlayerInfo(player_id=player_id, headers=cabeceras_nba, timeout=8).get_data_frames()
-            equipo = f"{info['TEAM_CITY'].iloc} {info['TEAM_NAME'].iloc}"
-            pos = info['POSITION'].iloc
+            equipo = f"{info['TEAM_CITY'].iloc[0]} {info['TEAM_NAME'].iloc[0]}"
+            pos = info['POSITION'].iloc[0]
             return df, equipo, pos, url_foto_nba
         except Exception:
             import requests
@@ -1549,6 +1549,15 @@ with tab_vivo:
                         mapa_nba_ids = {p["full_name"].lower(): p["id"] for p in todos_nba_activos}
 
                         vistos_j = set()
+                        cabeceras_nba = {
+                            "Host": "://nba.com",
+                            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+                            "Accept": "application/json, text/plain, */*",
+                            "Accept-Language": "en-US,en;q=0.9",
+                            "Referer": "https://nba.com",
+                            "Origin": "https://nba.com",
+                            "Connection": "keep-alive"
+                        }
                         for j_nom in lista_nombres_eval[:16]:
                             if j_nom.lower() in vistos_j:
                                 continue
@@ -1557,7 +1566,8 @@ with tab_vivo:
                             if not nba_pid:
                                 continue
                             try:
-                                df_g = playergamelog.PlayerGameLog(player_id=nba_pid, timeout=8).get_data_frames()
+                                log_p = playergamelog.PlayerGameLog(player_id=nba_pid, headers=cabeceras_nba, timeout=10)
+                                df_g = next(iter(log_p.get_data_frames()), pd.DataFrame())
                                 time.sleep(0.25)
                                 if df_g.empty or len(df_g) < 5:
                                     continue

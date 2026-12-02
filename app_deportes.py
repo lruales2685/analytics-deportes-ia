@@ -1302,8 +1302,24 @@ with tab_vivo:
                         hora_ec = f"{f_str[:4]}-{f_str[4:6]}-{f_str[6:8]}"
 
                     odds_info = next(iter(comp.get("odds", [])), {})
-                    c_l = ml_a_decimal(odds_info.get("homeTeamOdds", {}).get("moneyLine")) or 1.90
-                    c_v = ml_a_decimal(odds_info.get("awayTeamOdds", {}).get("moneyLine")) or 1.90
+                    c_l = ml_a_decimal(odds_info.get("homeTeamOdds", {}).get("moneyLine"))
+                    c_v = ml_a_decimal(odds_info.get("awayTeamOdds", {}).get("moneyLine"))
+                    casa_e = odds_info.get("provider", {}).get("name", "Mercado")
+
+                    if not c_l or not c_v:
+                        def win_pct(eq_obj):
+                            rec = next(iter(eq_obj.get("records", [])), {}).get("summary", "")
+                            if "-" in rec:
+                                partes_r = [float(x) for x in rec.split("-")[:2] if x.isdigit()]
+                                if len(partes_r) == 2 and sum(partes_r) > 0:
+                                    return max(0.20, min(0.80, partes_r[0] / sum(partes_r)))
+                            return 0.50
+                        wp_l = win_pct(eq_loc) + 0.04
+                        wp_v = win_pct(eq_vis)
+                        tot_wp = wp_l + wp_v
+                        c_l = round(1 / (wp_l / tot_wp), 2)
+                        c_v = round(1 / (wp_v / tot_wp), 2)
+                        casa_e = "Modelo Récord ESPN"
                     tot_l = float(odds_info.get("overUnder", 0) or 0)
 
                     vistos_e.add(eid)
@@ -1312,7 +1328,7 @@ with tab_vivo:
                         "Evento": f"{nom_l} vs {nom_v}",
                         "Local": nom_l,
                         "Visita": nom_v,
-                        "Casa": odds_info.get("provider", {}).get("name", "ESPN / Mercado"),
+                        "Casa": casa_e,
                         "Cuota Local": c_l,
                         "Cuota Empate": 0.0,
                         "Cuota Visita": c_v,
@@ -1609,4 +1625,19 @@ with tab_vivo:
                             df_op_nba = df_op_nba.sort_values(by=["Prob. Ponderada (%)", "Diferencia"], ascending=[False, False]).reset_index(drop=True)
                             st.success(f"Se analizaron {len(df_op_nba)} líneas de jugadores en {partido_scan_sel}. Ordenadas de mayor a menor Probabilidad Ponderada:")
                             st.dataframe(df_op_nba, use_container_width=True, hide_index=True)
+                            st.markdown("#### 🤖 Análisis Cuantitativo con IA — Mejores Opciones de Jugadores")
+                            with st.spinner("Generando diagnóstico ejecutivo de las mejores líneas del encuentro..."):
+                                top_jugs_txt = "\n".join([
+                                    f"- {r['Jugador']} ({r['Mercado']} Over {r['Línea']}): Prob. Ponderada = {r['Prob. Ponderada (%)']}%, L5 = {r['L5 (%)']}%, L10 = {r['L10 (%)']}%, Cuota = {r['Cuota']} vs Cuota Justa = {r['Cuota Justa']} (Dif: {r['Diferencia']:+.2f})"
+                                    for _, r in df_op_nba.head(6).iterrows()
+                                ])
+                                prompt_jug_partido = (
+                                    f"Actúa como analista principal de NBA de LR Sports Analytics. Evalúa objetivamente las mejores "
+                                    f"oportunidades estadísticas de jugadores detectadas para el partido {partido_scan_sel}: "
+                                    f"{top_jugs_txt}. "
+                                    f"Resume en 3 puntos concretos y accionables: 1) Las 2 o 3 opciones con mayor solidez estadística y ventaja frente a la cuota, "
+                                    f"2) Qué factores de ritmo, minutos o rol en cancha respaldan esas marcas, "
+                                    f"3) Riesgos de rotación o margen de marcador (blowout) a vigilar antes de confirmar la inversión."
+                                )
+                                st.info(consultar_ia_segura(prompt_jug_partido))
 

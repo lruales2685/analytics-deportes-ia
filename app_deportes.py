@@ -600,46 +600,62 @@ with tab_futbol:
             filas = [r for r in ex.map(extraer_h2h_item, muestra_h2h) if r is not None]
         return pd.DataFrame(filas)
     
-    @st.cache_data(ttl=1800)
+    @st.cache_data(ttl=900)
     def buscar_cuota_over15_ht(deporte_odds, equipo_local, equipo_visita):
         api_key = st.secrets.get("ODDS_API_KEY", "")
         if not api_key or not deporte_odds:
             return None, None
-        def norm(t):
-            return ''.join(c for c in unicodedata.normalize('NFD', str(t)) if unicodedata.category(c) != 'Mn').lower().strip()
-        loc_n, vis_n = norm(equipo_local)[:6], norm(equipo_visita)[:6]
+
+        def palabras_clave(t):
+            limpio = ''.join(c for c in unicodedata.normalize('NFD', str(t)) if unicodedata.category(c) != 'Mn').lower()
+            ignorar = {"fc", "cf", "sc", "ac", "as", "cd", "ud", "rcd", "real", "club", "de", "la", "el", "united", "city", "town", "athletic", "atletico", "sporting"}
+            pals = [p for p in limpio.replace("-", " ").split() if len(p) >= 3 and p not in ignorar]
+            return pals if pals else [limpio[:5]]
+
+        pals_loc = palabras_clave(equipo_local)
+        pals_vis = palabras_clave(equipo_visita)
+
+        def coincide(nombre_api, lista_pals):
+            n_api = ''.join(c for c in unicodedata.normalize('NFD', str(nombre_api)) if unicodedata.category(c) != 'Mn').lower()
+            return any(p in n_api for p in lista_pals)
+
         try:
             dom_odds = "api." + "the-odds-api.com"
             eventos = requests.get(
                 f"https://{dom_odds}/v4/sports/{deporte_odds}/odds/",
-                params={"apiKey": api_key, "regions": "eu,uk,us", "markets": "h2h"},
+                params={"apiKey": api_key, "regions": "eu,uk,us,au", "markets": "h2h"},
                 timeout=10
             ).json()
+
+            if not isinstance(eventos, list):
+                return None, None
+
             ev_id = None
             for ev in eventos:
-                h_n, a_n = norm(ev.get("home_team", "")), norm(ev.get("away_team", ""))
-                if (loc_n in h_n or h_n[:6] in loc_n) and (vis_n in a_n or a_n[:6] in vis_n):
+                h_api = ev.get("home_team", "")
+                a_api = ev.get("away_team", "")
+                if (coincide(h_api, pals_loc) and coincide(a_api, pals_vis)) or (coincide(h_api, pals_vis) and coincide(a_api, pals_loc)):
                     ev_id = ev["id"]
                     break
+
             if not ev_id:
                 return None, None
+
             datos_ht = requests.get(
                 f"https://{dom_odds}/v4/sports/{deporte_odds}/events/{ev_id}/odds",
-                params={"apiKey": api_key, "regions": "eu,uk,us", "markets": "totals_h1,alternate_totals_h1", "oddsFormat": "decimal"},
+                params={"apiKey": api_key, "regions": "eu,uk,us,au", "markets": "totals_h1,alternate_totals_h1", "oddsFormat": "decimal"},
                 timeout=10
             ).json()
-            bms = datos_ht.get("bookmakers", [])
-            # Priorizamos bet365 como primera opción
-            bms_ordenados = sorted(bms, key=lambda b: 0 if "bet365" in b.get("key", "").lower() else 1)
-            for bm in bms_ordenados:
+
+            for bm in datos_ht.get("bookmakers", []):
                 for m in bm.get("markets", []):
                     for out in m.get("outcomes", []):
-                        if out.get("name") == "Over" and float(out.get("point", 0)) == 1.5:
+                        if out.get("name") == "Over" and abs(float(out.get("point", 0)) - 1.5) < 0.01:
                             return float(out.get("price")), bm.get("title", "Casa")
         except Exception:
             pass
         return None, None
-
+    
     c_l1, c_l2, c_l3 = st.columns(3)
     with c_l1:
         liga_ht = st.selectbox("Competición:", list(ligas_futbol_map.keys()), key="liga_ht")

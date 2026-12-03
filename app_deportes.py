@@ -68,7 +68,7 @@ def obtener_props_nba_evento(event_id, api_key):
     resp.raise_for_status()
     return resp.json(), resp.headers.get("x-requests-remaining", "?")
 
-@st.cache_data(ttl=900)
+@st.cache_data(ttl=3600)
 def obtener_cuotas_vivo(deporte_codigo, api_key):
     clave_limpia = str(api_key).strip().strip('"').strip("'")
     if not clave_limpia:
@@ -77,7 +77,7 @@ def obtener_cuotas_vivo(deporte_codigo, api_key):
     try:
         r = requests.get(
             f"https://{dom_odds}/v4/sports/{deporte_codigo}/odds/",
-            params={"apiKey": clave_limpia, "regions": "us,uk,eu,au", "markets": "h2h", "oddsFormat": "decimal"},
+            params={"apiKey": clave_limpia, "regions": "eu", "markets": "h2h", "oddsFormat": "decimal"},
             timeout=10
         )
         restantes = r.headers.get("x-requests-remaining", "?")
@@ -87,7 +87,7 @@ def obtener_cuotas_vivo(deporte_codigo, api_key):
     except Exception as e:
         return [], f"Error de red: {e}"
 
-@st.cache_data(ttl=900)
+@st.cache_data(ttl=3600)
 def buscar_linea_real_jugador(nombre_jugador, mercado_codigo):
     import unicodedata
     api_key = str(st.secrets.get("ODDS_API_KEY", "")).strip().strip('"').strip("'")
@@ -110,7 +110,7 @@ def buscar_linea_real_jugador(nombre_jugador, mercado_codigo):
             partido_txt = f"{ev.get('away_team', '')} @ {ev.get('home_team', '')}"
             resp_p = requests.get(
                 f"https://{dom_odds}/v4/sports/basketball_nba/events/{ev['id']}/odds",
-                params={"apiKey": api_key, "regions": "us,uk,eu,au", "markets": mercado_codigo, "oddsFormat": "decimal"},
+                params={"apiKey": api_key, "regions": "eu", "markets": mercado_codigo, "oddsFormat": "decimal"},
                 timeout=8
             )
             if resp_p.status_code != 200:
@@ -632,7 +632,7 @@ with tab_futbol:
             filas = [r for r in ex.map(extraer_h2h_item, muestra_h2h) if r is not None]
         return pd.DataFrame(filas)
     
-    @st.cache_data(ttl=900)
+    @st.cache_data(ttl=3600)
     def buscar_cuota_over15_ht(deporte_odds, equipo_local, equipo_visita):
         api_key = str(st.secrets.get("ODDS_API_KEY", "")).strip().strip('"').strip("'")
 
@@ -977,7 +977,7 @@ with tab_tenis:
                 return None, None
 
             mkt_api = "h2h" if "Ganador" in mercado_ten else "totals,alternate_totals"
-            eventos = requests.get(f"https://{dom_odds}/v4/sports/{clave_torneo}/odds/", params={"apiKey": api_key, "regions": "eu,uk,us", "markets": "h2h"}, timeout=10).json()
+            eventos = requests.get(f"https://{dom_odds}/v4/sports/{clave_torneo}/odds/", params={"apiKey": api_key, "regions": "eu", "markets": "h2h"}, timeout=10).json()
             ev_id = None
             for ev in eventos:
                 h_n, a_n = norm(ev.get("home_team", "")), norm(ev.get("away_team", ""))
@@ -989,7 +989,7 @@ with tab_tenis:
 
             datos_s = requests.get(
                 f"https://{dom_odds}/v4/sports/{clave_torneo}/events/{ev_id}/odds",
-                params={"apiKey": api_key, "regions": "eu,uk,us", "markets": mkt_api, "oddsFormat": "decimal"},
+                params={"apiKey": api_key, "regions": "eu", "markets": mkt_api, "oddsFormat": "decimal"},
                 timeout=10
             ).json()
             bms = sorted(datos_s.get("bookmakers", []), key=lambda b: 0 if "bet365" in b.get("key", "").lower() else 1)
@@ -1208,7 +1208,7 @@ with tab_vivo:
         "🎾 Tenis WTA (Activos)": "TENIS_WTA_AUTO"
     }
 
-    @st.cache_data(ttl=900)
+    @st.cache_data(ttl=3600)
     def descargar_cartelera_vivo(sport_key):
         api_key = st.secrets.get("ODDS_API_KEY", "")
         dom_odds = "api." + "the-odds-api.com"
@@ -1227,7 +1227,7 @@ with tab_vivo:
                     url = f"https://{dom_odds}/v4/sports/{clave_real}/odds/"
                     resp = requests.get(
                         url,
-                        params={"apiKey": api_key, "regions": "eu,uk,us", "markets": "h2h,totals", "oddsFormat": "decimal"},
+                        params={"apiKey": api_key, "regions": "eu", "markets": "h2h,totals", "oddsFormat": "decimal"},
                         timeout=10
                     )
                     if resp.status_code == 200:
@@ -1544,7 +1544,7 @@ with tab_vivo:
                         mapa_cuotas_vivo = {}
                         if api_key_s:
                             try:
-                                evs_nba = requests.get(f"https://{dom_odds_s}/v4/sports/basketball_nba/odds/", params={"apiKey": api_key_s, "regions": "us,uk,eu", "markets": "h2h"}, timeout=8).json()
+                                evs_nba = requests.get(f"https://{dom_odds_s}/v4/sports/basketball_nba/odds/", params={"apiKey": api_key_s, "regions": "eu", "markets": "h2h"}, timeout=8).json()
                                 ev_match_id = None
                                 if isinstance(evs_nba, list):
                                     for e in evs_nba:
@@ -1555,7 +1555,7 @@ with tab_vivo:
                                 if ev_match_id:
                                     props_ev = requests.get(
                                         f"https://{dom_odds_s}/v4/sports/basketball_nba/events/{ev_match_id}/odds",
-                                        params={"apiKey": api_key_s, "regions": "us,uk,eu", "markets": "player_points,player_rebounds,player_assists", "oddsFormat": "decimal"},
+                                        params={"apiKey": api_key_s, "regions": "eu", "markets": "player_points,player_rebounds,player_assists", "oddsFormat": "decimal"},
                                         timeout=10
                                     ).json()
                                     bms_p = sorted(props_ev.get("bookmakers", []), key=lambda b: 0 if "bet365" in b.get("key", "").lower() else 1)

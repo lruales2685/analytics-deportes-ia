@@ -88,6 +88,21 @@ def obtener_cuotas_vivo(deporte_codigo, api_key):
         return [], f"Error de red: {e}"
 
 @st.cache_data(ttl=3600)
+def obtener_props_evento_cache(ev_id, mercado_codigo, api_key):
+    dom_odds = "api." + "the-odds-api.com"
+    try:
+        resp_p = requests.get(
+            f"https://{dom_odds}/v4/sports/basketball_nba/events/{ev_id}/odds",
+            params={"apiKey": api_key, "regions": "eu", "markets": mercado_codigo, "oddsFormat": "decimal"},
+            timeout=8
+        )
+        if resp_p.status_code == 200:
+            return resp_p.json()
+    except Exception:
+        pass
+    return {}
+
+@st.cache_data(ttl=3600)
 def buscar_linea_real_jugador(nombre_jugador, mercado_codigo):
     import unicodedata
     api_key = str(st.secrets.get("ODDS_API_KEY", "")).strip().strip('"').strip("'")
@@ -108,14 +123,7 @@ def buscar_linea_real_jugador(nombre_jugador, mercado_codigo):
 
         for ev in eventos:
             partido_txt = f"{ev.get('away_team', '')} @ {ev.get('home_team', '')}"
-            resp_p = requests.get(
-                f"https://{dom_odds}/v4/sports/basketball_nba/events/{ev['id']}/odds",
-                params={"apiKey": api_key, "regions": "eu", "markets": mercado_codigo, "oddsFormat": "decimal"},
-                timeout=8
-            )
-            if resp_p.status_code != 200:
-                continue
-            datos_p = resp_p.json()
+            datos_p = obtener_props_evento_cache(ev["id"], mercado_codigo, api_key)           
             for bm in datos_p.get("bookmakers", []):
                 for m in bm.get("markets", []):
                     if m.get("key") == mercado_codigo:

@@ -67,33 +67,64 @@ def obtener_props_nba_evento(event_id, api_key):
     resp.raise_for_status()
     return resp.json(), resp.headers.get("x-requests-remaining", "?")
 
-@st.cache_data(ttl=1800)
+@st.cache_data(ttl=900)
+def obtener_cuotas_vivo(deporte_codigo, api_key):
+    clave_limpia = str(api_key).strip().strip('"').strip("'")
+    if not clave_limpia:
+        return [], "Sin clave API"
+    dom_odds = "api." + "the-odds-api.com"
+    try:
+        r = requests.get(
+            f"https://{dom_odds}/v4/sports/{deporte_codigo}/odds/",
+            params={"apiKey": clave_limpia, "regions": "us,uk,eu,au", "markets": "h2h", "oddsFormat": "decimal"},
+            timeout=10
+        )
+        restantes = r.headers.get("x-requests-remaining", "?")
+        if r.status_code == 200:
+            return r.json(), f"OK (Créditos restantes: {restantes})"
+        return [], f"Error API {r.status_code} (Verifica ODDS_API_KEY)"
+    except Exception as e:
+        return [], f"Error de red: {e}"
+
+@st.cache_data(ttl=900)
 def buscar_linea_real_jugador(nombre_jugador, mercado_codigo):
     import unicodedata
-    api_key = st.secrets.get("ODDS_API_KEY", "")
+    api_key = str(st.secrets.get("ODDS_API_KEY", "")).strip().strip('"').strip("'")
     if not api_key or not mercado_codigo:
-        return None, None, "Sin partido hoy", None
-        
+        return None, None, "Sin clave API", None
+
     def norm(t):
         return ''.join(c for c in unicodedata.normalize('NFD', str(t)) if unicodedata.category(c) != 'Mn').lower().strip()
-        
+
     nombre_objetivo = norm(nombre_jugador)
+    apellido_obj = nombre_objetivo.split()[-1] if nombre_objetivo else ""
+    dom_odds = "api." + "the-odds-api.com"
+
     try:
-        eventos, _ = obtener_cuotas_vivo("basketball_nba", api_key)
+        eventos, estado = obtener_cuotas_vivo("basketball_nba", api_key)
+        if not isinstance(eventos, list) or not eventos:
+            return None, None, estado, None
+
         for ev in eventos:
-            partido_txt = f"{ev['away_team']} @ {ev['home_team']}"
-            datos_p, _ = obtener_props_nba_evento(ev["id"], api_key)
-            bms = datos_p.get("bookmakers", [])
-            bms_ordenados = sorted(bms, key=lambda b: 0 if "bet365" in b.get("key", "").lower() else 1)
-            for bm in bms_ordenados:
+            partido_txt = f"{ev.get('away_team', '')} @ {ev.get('home_team', '')}"
+            resp_p = requests.get(
+                f"https://{dom_odds}/v4/sports/basketball_nba/events/{ev['id']}/odds",
+                params={"apiKey": api_key, "regions": "us,uk,eu,au", "markets": mercado_codigo, "oddsFormat": "decimal"},
+                timeout=8
+            )
+            if resp_p.status_code != 200:
+                continue
+            datos_p = resp_p.json()
+            for bm in datos_p.get("bookmakers", []):
                 for m in bm.get("markets", []):
-                    if m["key"] == mercado_codigo:
+                    if m.get("key") == mercado_codigo:
                         for out in m.get("outcomes", []):
-                            if out.get("name") == "Over" and norm(out.get("description", "")) == nombre_objetivo:
+                            desc_n = norm(out.get("description", ""))
+                            if out.get("name") == "Over" and (desc_n == nombre_objetivo or (len(apellido_obj) > 3 and apellido_obj in desc_n and nombre_objetivo[:3] in desc_n)):
                                 return float(out.get("point")), float(out.get("price")), partido_txt, bm.get("title", "Casa")
     except Exception:
         pass
-    return None, None, "Sin partido listado hoy", None
+    return None, None, "Sin prop abierto hoy para este jugador", None
 
 col_logo, col_titulo = st.columns([1, 6], gap="small")
 with col_logo:
@@ -602,9 +633,7 @@ with tab_futbol:
     
     @st.cache_data(ttl=900)
     def buscar_cuota_over15_ht(deporte_odds, equipo_local, equipo_visita):
-        api_key = st.secrets.get("ODDS_API_KEY", "")
-        if not api_key or not deporte_odds:
-            return None, None
+        api_key = str(st.secrets.get("ODDS_API_KEY", "")).strip().strip('"').strip("'")
 
         def palabras_clave(t):
             limpio = ''.join(c for c in unicodedata.normalize('NFD', str(t)) if unicodedata.category(c) != 'Mn').lower()
@@ -619,41 +648,37 @@ with tab_futbol:
             n_api = ''.join(c for c in unicodedata.normalize('NFD', str(nombre_api)) if unicodedata.category(c) != 'Mn').lower()
             return any(p in n_api for p in lista_pals)
 
-        try:
-            dom_odds = "api." + "the-odds-api.com"
-            eventos = requests.get(
-                f"https://{dom_odds}/v4/sports/{deporte_odds}/odds/",
-                params={"apiKey": api_key, "regions": "eu,uk,us,au", "markets": "h2h"},
-                timeout=10
-            ).json()
+        if api_key and deporte_odds:
+            try:
+                dom_odds = "api." + "the-odds-api.com"
+                eventos = requests.get(
+                    f"https://{dom_odds}/v4/sports/{deporte_odds}/odds/",
+                    params={"apiKey": api_key, "regions": "eu,uk,us,au", "markets": "h2h"},
+                    timeout=10
+                ).json()
 
-            if not isinstance(eventos, list):
-                return None, None
+                if isinstance(eventos, list):
+                    ev_id = None
+                    for ev in eventos:
+                        h_api, a_api = ev.get("home_team", ""), ev.get("away_team", "")
+                        if (coincide(h_api, pals_loc) and coincide(a_api, pals_vis)) or (coincide(h_api, pals_vis) and coincide(a_api, pals_loc)):
+                            ev_id = ev["id"]
+                            break
 
-            ev_id = None
-            for ev in eventos:
-                h_api = ev.get("home_team", "")
-                a_api = ev.get("away_team", "")
-                if (coincide(h_api, pals_loc) and coincide(a_api, pals_vis)) or (coincide(h_api, pals_vis) and coincide(a_api, pals_loc)):
-                    ev_id = ev["id"]
-                    break
+                    if ev_id:
+                        datos_ht = requests.get(
+                            f"https://{dom_odds}/v4/sports/{deporte_odds}/events/{ev_id}/odds",
+                            params={"apiKey": api_key, "regions": "eu,uk,us,au", "markets": "totals_h1,alternate_totals_h1", "oddsFormat": "decimal"},
+                            timeout=10
+                        ).json()
+                        for bm in datos_ht.get("bookmakers", []):
+                            for m in bm.get("markets", []):
+                                for out in m.get("outcomes", []):
+                                    if out.get("name") == "Over" and abs(float(out.get("point", 0)) - 1.5) < 0.01:
+                                        return float(out.get("price")), bm.get("title", "Casa")
+            except Exception:
+                pass
 
-            if not ev_id:
-                return None, None
-
-            datos_ht = requests.get(
-                f"https://{dom_odds}/v4/sports/{deporte_odds}/events/{ev_id}/odds",
-                params={"apiKey": api_key, "regions": "eu,uk,us,au", "markets": "totals_h1,alternate_totals_h1", "oddsFormat": "decimal"},
-                timeout=10
-            ).json()
-
-            for bm in datos_ht.get("bookmakers", []):
-                for m in bm.get("markets", []):
-                    for out in m.get("outcomes", []):
-                        if out.get("name") == "Over" and abs(float(out.get("point", 0)) - 1.5) < 0.01:
-                            return float(out.get("price")), bm.get("title", "Casa")
-        except Exception:
-            pass
         return None, None
     
     c_l1, c_l2, c_l3 = st.columns(3)

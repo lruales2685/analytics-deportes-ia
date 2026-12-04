@@ -1539,7 +1539,7 @@ with tab_vivo:
                 if st.button("Escanear Mejores Opciones de Jugadores (Puntos / Rebotes / Asistencias)", type="primary", key="btn_scan_props_nba"):
                     from concurrent.futures import ThreadPoolExecutor
                     with st.spinner(f"Auditando plantillas y promedios reales para {partido_scan_sel}..."):
-                        api_key_s = st.secrets.get("ODDS_API_KEY", "")
+                        api_key_s = str(st.secrets.get("ODDS_API_KEY", "")).strip()
                         dom_odds_s = "api." + "the-odds-api.com"
                         dom_e = "site.api." + "espn.com"
                         dom_web = "site.web.api." + "espn.com"
@@ -1548,11 +1548,10 @@ with tab_vivo:
                         eq_a_busq = partes_ev[0].lower() if partes_ev else ""
                         eq_b_busq = partes_ev[-1].lower() if len(partes_ev) > 1 else ""
 
-                        # 1. Intentamos descargar cuotas reales en vivo si están publicadas en The Odds API
                         mapa_cuotas_vivo = {}
                         if api_key_s:
                             try:
-                                evs_nba = requests.get(f"https://{dom_odds_s}/v4/sports/basketball_nba/odds/", params={"apiKey": api_key_s, "regions": "eu", "markets": "h2h"}, timeout=8).json()
+                                evs_nba, _ = obtener_cuotas_vivo("basketball_nba", api_key_s)
                                 ev_match_id = None
                                 if isinstance(evs_nba, list):
                                     for e in evs_nba:
@@ -1561,11 +1560,7 @@ with tab_vivo:
                                             ev_match_id = e["id"]
                                             break
                                 if ev_match_id:
-                                    props_ev = requests.get(
-                                        f"https://{dom_odds_s}/v4/sports/basketball_nba/events/{ev_match_id}/odds",
-                                        params={"apiKey": api_key_s, "regions": "eu", "markets": "player_points,player_rebounds,player_assists", "oddsFormat": "decimal"},
-                                        timeout=10
-                                    ).json()
+                                    props_ev = obtener_props_evento_cache(ev_match_id, "player_points,player_rebounds,player_assists", api_key_s)
                                     bms_p = sorted(props_ev.get("bookmakers", []), key=lambda b: 0 if "bet365" in b.get("key", "").lower() else 1)
                                     for bm in bms_p:
                                         for m in bm.get("markets", []):
@@ -1578,7 +1573,6 @@ with tab_vivo:
                             except Exception:
                                 pass
 
-                        # 2. Descargamos las plantillas y gamelogs reales desde ://espn.com
                         try:
                             teams_resp = requests.get(f"https://{dom_e}/apis/site/v2/sports/basketball/nba/teams", timeout=8).json()
                             primer_sp = next(iter(teams_resp.get("sports", [])), {})
@@ -1647,7 +1641,6 @@ with tab_vivo:
                                         prob_p = (0.50 * p5) + (0.30 * p10) + (0.20 * pt)
                                         cuota_j = round(100 / prob_p, 2) if prob_p > 0 else 0
 
-                                        # Piso Mínimo (8/10): marca alcanzada o superada en al menos 8 de los últimos 10 partidos
                                         vals_ord = sorted(ult_10.tolist())
                                         idx_80 = max(0, len(vals_ord) - 8)
                                         piso_8_10 = vals_ord[idx_80]
@@ -1675,37 +1668,48 @@ with tab_vivo:
                         except Exception:
                             pass
 
-                        if not oportunidades_nba:
-                            st.info("No se pudieron descargar estadísticas de los jugadores para este encuentro.")
-                        else:
-                            df_op_nba = pd.DataFrame(oportunidades_nba)
-                            df_op_nba = df_op_nba.sort_values(by=["Prob. Ponderada (%)", "Diferencia"], ascending=[False, False]).reset_index(drop=True)
-
-                            solo_consistentes = st.checkbox(
-                                "⭐ Mostrar solo Picks de Alta Consistencia (Piso 8/10 > Línea y Ventaja EV+)",
-                                value=False,
-                                key=f"filt_cons_{partido_scan_sel}"
+                        if oportunidades_nba:
+                            df_res_scan = pd.DataFrame(oportunidades_nba).sort_values(by=["Prob. Ponderada (%)", "Diferencia"], ascending=[False, False]).reset_index(drop=True)
+                            top_jugs_txt = "\n".join([
+                                f"- {r['Jugador']} ({r['Mercado']} Over {r['Línea']}, Piso 8/10={r['Piso (8/10)']}): Prob. Ponderada = {r['Prob. Ponderada (%)']}%, L5 = {r['L5 (%)']}%, L10 = {r['L10 (%)']}%, Cuota = {r['Cuota']} vs Cuota Justa = {r['Cuota Justa']} (Dif: {r['Diferencia']:+.2f})"
+                                for _, r in df_res_scan.head(6).iterrows()
+                            ])
+                            prompt_jug_partido = (
+                                f"Actúa como analista principal de NBA de LR Sports Analytics. Evalúa objetivamente las mejores "
+                                f"oportunidades estadísticas de jugadores detectadas para el partido {partido_scan_sel}: "
+                                f"{top_jugs_txt}. "
+                                f"Resume en 3 puntos concretos y accionables: 1) Las 2 o 3 opciones con mayor solidez estadística y ventaja frente a la cuota, "
+                                f"2) Qué factores de ritmo, minutos o rol en cancha respaldan esas marcas, "
+                                f"3) Riesgos de rotación o margen de marcador (blowout) a vigilar antes de confirmar la inversión."
                             )
-                            df_mostrar_nba = df_op_nba[(df_op_nba["Piso (8/10)"] > df_op_nba["Línea"]) & (df_op_nba["Diferencia"] > 0)] if solo_consistentes else df_op_nba
+                            st.session_state["nba_scan_partido_actual"] = partido_scan_sel
+                            st.session_state["nba_scan_df"] = df_res_scan
+                            st.session_state["nba_scan_ia"] = consultar_ia_segura(prompt_jug_partido)
+                        else:
+                            st.session_state["nba_scan_partido_actual"] = partido_scan_sel
+                            st.session_state["nba_scan_df"] = pd.DataFrame()
+                            st.session_state["nba_scan_ia"] = ""
 
-                            st.success(f"Mostrando {len(df_mostrar_nba)} de {len(df_op_nba)} líneas analizadas en {partido_scan_sel}:")
-                            if df_mostrar_nba.empty:
-                                st.warning("Ningún jugador de este encuentro cumple el filtro estricto (Piso 8/10 > Línea y Ventaja EV+). Desmarca la casilla para ver toda la tabla.")
-                            else:
-                                st.dataframe(df_mostrar_nba, use_container_width=True, hide_index=True)
+                # Renderizado persistente fuera del botón (0 créditos al filtrar)
+                if st.session_state.get("nba_scan_partido_actual") == partido_scan_sel and "nba_scan_df" in st.session_state:
+                    df_op_nba = st.session_state["nba_scan_df"]
+                    if df_op_nba.empty:
+                        st.info("No se pudieron descargar estadísticas de los jugadores para este encuentro.")
+                    else:
+                        solo_consistentes = st.checkbox(
+                            "⭐ Mostrar solo Picks de Alta Consistencia (Piso 8/10 > Línea y Ventaja EV+)",
+                            value=False,
+                            key=f"filt_cons_{partido_scan_sel}"
+                        )
+                        df_mostrar_nba = df_op_nba[(df_op_nba["Piso (8/10)"] > df_op_nba["Línea"]) & (df_op_nba["Diferencia"] > 0)] if solo_consistentes else df_op_nba
+
+                        st.success(f"Mostrando {len(df_mostrar_nba)} de {len(df_op_nba)} líneas analizadas en {partido_scan_sel}:")
+                        if df_mostrar_nba.empty:
+                            st.warning("Ningún jugador de este encuentro cumple el filtro estricto (Piso 8/10 > Línea y Ventaja EV+). Desmarca la casilla para ver toda la tabla.")
+                        else:
+                            st.dataframe(df_mostrar_nba, use_container_width=True, hide_index=True)
+
+                        if st.session_state.get("nba_scan_ia"):
                             st.markdown("#### 🤖 Análisis Cuantitativo con IA — Mejores Opciones de Jugadores")
-                            with st.spinner("Generando diagnóstico ejecutivo de las mejores líneas del encuentro..."):
-                                top_jugs_txt = "\n".join([
-                                    f"- {r['Jugador']} ({r['Mercado']} Over {r['Línea']}): Prob. Ponderada = {r['Prob. Ponderada (%)']}%, L5 = {r['L5 (%)']}%, L10 = {r['L10 (%)']}%, Cuota = {r['Cuota']} vs Cuota Justa = {r['Cuota Justa']} (Dif: {r['Diferencia']:+.2f})"
-                                    for _, r in df_op_nba.head(6).iterrows()
-                                ])
-                                prompt_jug_partido = (
-                                    f"Actúa como analista principal de NBA de LR Sports Analytics. Evalúa objetivamente las mejores "
-                                    f"oportunidades estadísticas de jugadores detectadas para el partido {partido_scan_sel}: "
-                                    f"{top_jugs_txt}. "
-                                    f"Resume en 3 puntos concretos y accionables: 1) Las 2 o 3 opciones con mayor solidez estadística y ventaja frente a la cuota, "
-                                    f"2) Qué factores de ritmo, minutos o rol en cancha respaldan esas marcas, "
-                                    f"3) Riesgos de rotación o margen de marcador (blowout) a vigilar antes de confirmar la inversión."
-                                )
-                                st.info(consultar_ia_segura(prompt_jug_partido))
+                            st.info(st.session_state["nba_scan_ia"])
 

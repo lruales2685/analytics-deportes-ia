@@ -1680,8 +1680,19 @@ with tab_vivo:
                         else:
                             df_op_nba = pd.DataFrame(oportunidades_nba)
                             df_op_nba = df_op_nba.sort_values(by=["Prob. Ponderada (%)", "Diferencia"], ascending=[False, False]).reset_index(drop=True)
-                            st.success(f"Se analizaron {len(df_op_nba)} líneas de jugadores en {partido_scan_sel}. Ordenadas de mayor a menor Probabilidad Ponderada:")
-                            st.dataframe(df_op_nba, use_container_width=True, hide_index=True)
+
+                            solo_consistentes = st.checkbox(
+                                "⭐ Mostrar solo Picks de Alta Consistencia (Piso 8/10 > Línea y Ventaja EV+)",
+                                value=False,
+                                key=f"filt_cons_{partido_scan_sel}"
+                            )
+                            df_mostrar_nba = df_op_nba[(df_op_nba["Piso (8/10)"] > df_op_nba["Línea"]) & (df_op_nba["Diferencia"] > 0)] if solo_consistentes else df_op_nba
+
+                            st.success(f"Mostrando {len(df_mostrar_nba)} de {len(df_op_nba)} líneas analizadas en {partido_scan_sel}:")
+                            if df_mostrar_nba.empty:
+                                st.warning("Ningún jugador de este encuentro cumple el filtro estricto (Piso 8/10 > Línea y Ventaja EV+). Desmarca la casilla para ver toda la tabla.")
+                            else:
+                                st.dataframe(df_mostrar_nba, use_container_width=True, hide_index=True)
                             st.markdown("#### 🤖 Análisis Cuantitativo con IA — Mejores Opciones de Jugadores")
                             with st.spinner("Generando diagnóstico ejecutivo de las mejores líneas del encuentro..."):
                                 top_jugs_txt = "\n".join([

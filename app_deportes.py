@@ -1630,7 +1630,8 @@ with tab_vivo:
                                         return []
 
                                     for m_esp, c_esp, m_api in [("Puntos", "PTS", "player_points"), ("Rebotes", "REB", "player_rebounds"), ("Asistencias", "AST", "player_assists")]:
-                                        prom_10 = df_g[c_esp].head(10).mean()
+                                        ult_10 = df_g[c_esp].head(10)
+                                        prom_10 = ult_10.mean()
                                         info_vivo = mapa_cuotas_vivo.get((j_nom.lower(), m_api))
                                         if info_vivo:
                                             linea_ref, cuota_ref, casa_ref = info_vivo
@@ -1641,15 +1642,21 @@ with tab_vivo:
                                             cuota_ref, casa_ref = 1.90, "Línea Proyectada ESPN"
 
                                         p5 = (df_g[c_esp].head(5) > linea_ref).mean() * 100
-                                        p10 = (df_g[c_esp].head(10) > linea_ref).mean() * 100
+                                        p10 = (ult_10 > linea_ref).mean() * 100
                                         pt = (df_g[c_esp] > linea_ref).mean() * 100
                                         prob_p = (0.50 * p5) + (0.30 * p10) + (0.20 * pt)
                                         cuota_j = round(100 / prob_p, 2) if prob_p > 0 else 0
+
+                                        # Piso Mínimo (8/10): marca alcanzada o superada en al menos 8 de los últimos 10 partidos
+                                        vals_ord = sorted(ult_10.tolist())
+                                        idx_80 = max(0, len(vals_ord) - 8)
+                                        piso_8_10 = vals_ord[idx_80]
 
                                         res_j.append({
                                             "Jugador": j_nom,
                                             "Mercado": m_esp,
                                             "Línea": linea_ref,
+                                            "Piso (8/10)": piso_8_10,
                                             "Fuente / Casa": casa_ref,
                                             "Cuota": cuota_ref,
                                             "Cuota Justa": cuota_j,

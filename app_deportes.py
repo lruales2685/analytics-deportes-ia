@@ -1536,7 +1536,7 @@ with tab_vivo:
                     except Exception:
                         return pd.DataFrame()
 
-                if st.button("Escanear Mejores Opciones de Jugadores (Puntos / Rebotes / Asistencias)", type="primary", key="btn_scan_props_nba"):
+                if st.button("Escanear Mejores Opciones de Jugadores (Puntos / Rebotes / Asistencias / Triples)", type="primary", key="btn_scan_props_nba"):
                     from concurrent.futures import ThreadPoolExecutor
                     with st.spinner(f"Auditando plantillas y promedios reales para {partido_scan_sel}..."):
                         api_key_s = str(st.secrets.get("ODDS_API_KEY", "")).strip()
@@ -1560,7 +1560,7 @@ with tab_vivo:
                                             ev_match_id = e["id"]
                                             break
                                 if ev_match_id:
-                                    props_ev = obtener_props_evento_cache(ev_match_id, "player_points,player_rebounds,player_assists", api_key_s)
+                                    props_ev = obtener_props_evento_cache(ev_match_id, "player_points,player_rebounds,player_assists,player_threes", api_key_s)
                                     bms_p = sorted(props_ev.get("bookmakers", []), key=lambda b: 0 if "bet365" in b.get("key", "").lower() else 1)
                                     for bm in bms_p:
                                         for m in bm.get("markets", []):
@@ -1608,29 +1608,48 @@ with tab_vivo:
                                     i_pts = etiquetas.index("PTS")
                                     i_reb = etiquetas.index("REB") if "REB" in etiquetas else -1
                                     i_ast = etiquetas.index("AST") if "AST" in etiquetas else -1
+                                    i_3pt = etiquetas.index("3PT") if "3PT" in etiquetas else (etiquetas.index("3PM") if "3PM" in etiquetas else -1)
+
+                                    def extraer_3pm(val_3pt):
+                                        s = str(val_3pt).strip()
+                                        if "-" in s:
+                                            s = next(iter(s.split("-")), "0")
+                                        try:
+                                            return float(s)
+                                        except Exception:
+                                            return 0.0
+
                                     filas_g = []
                                     for st_t in gl.get("seasonTypes", []):
                                         for cat in st_t.get("categories", []):
                                             for ev in cat.get("events", []):
                                                 sts = ev.get("stats", [])
-                                                if len(sts) > max(i_pts, i_reb, i_ast):
+                                                if len(sts) > max(i_pts, i_reb, i_ast, i_3pt):
                                                     filas_g.append({
                                                         "PTS": float(sts[i_pts]),
                                                         "REB": float(sts[i_reb]) if i_reb >= 0 else 0.0,
-                                                        "AST": float(sts[i_ast]) if i_ast >= 0 else 0.0
+                                                        "AST": float(sts[i_ast]) if i_ast >= 0 else 0.0,
+                                                        "FG3M": extraer_3pm(sts[i_3pt]) if i_3pt >= 0 else 0.0
                                                     })
                                     df_g = pd.DataFrame(filas_g)
                                     if len(df_g) < 5:
                                         return []
 
-                                    for m_esp, c_esp, m_api in [("Puntos", "PTS", "player_points"), ("Rebotes", "REB", "player_rebounds"), ("Asistencias", "AST", "player_assists")]:
+                                    mercados_eval = [
+                                        ("Puntos", "PTS", "player_points", 5.0),
+                                        ("Rebotes", "REB", "player_rebounds", 5.0),
+                                        ("Asistencias", "AST", "player_assists", 5.0),
+                                        ("Triples", "FG3M", "player_threes", 1.5)
+                                    ]
+
+                                    for m_esp, c_esp, m_api, min_prom in mercados_eval:
                                         ult_10 = df_g[c_esp].head(10)
                                         prom_10 = ult_10.mean()
                                         info_vivo = mapa_cuotas_vivo.get((j_nom.lower(), m_api))
                                         if info_vivo:
                                             linea_ref, cuota_ref, casa_ref = info_vivo
                                         else:
-                                            if prom_10 < 5.0:
+                                            if prom_10 < min_prom:
                                                 continue
                                             linea_ref = round(prom_10 * 2) / 2 - 0.5
                                             cuota_ref, casa_ref = 1.90, "Línea Proyectada ESPN"
@@ -1643,7 +1662,7 @@ with tab_vivo:
 
                                         vals_ord = sorted(ult_10.tolist())
                                         idx_80 = max(0, len(vals_ord) - 8)
-                                        piso_8_10 = vals_ord[idx_80]
+                                        piso_8_10 = next(iter(vals_ord[idx_80:]), 0)
 
                                         res_j.append({
                                             "Jugador": j_nom,

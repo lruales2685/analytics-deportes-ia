@@ -439,7 +439,7 @@ with tab_nba:
                     prompt_eval = (
                         f"Actúa como analista cuantitativo de baloncesto NBA. Evalúa objetivamente los siguientes datos reales para "
                         f"{seleccionado} ({equipo_jug}) en el mercado Over {linea_eval} {mercado_sel} para el partido {partido_hoy}:\n"
-                        f"- Cuota Casa de Apuestas: {cuota_casa} (Probabilidad implícita: {100/cuota_casa:.1f}% si hay cuota)\n"
+                        f"- Cuota Casa de Apuestas: {cuota_casa} (Probabilidad implícita: {f'{100/float(cuota_casa):.1f}%' if isinstance(cuota_casa, (int, float)) and cuota_casa > 0 else 'N/A'})\n"
                         f"- Probabilidad Ponderada Histórica (50% L10, 30% L20, 20% Temp): {prob_ponderada:.1f}% (Cuota Ponderada: {cuota_ponderada})\n"
                         f"- Porcentajes por tramo: L5={p_l5}, L10={p_l10}, L20={p_l20}, Temporada={p_temp}\n"
                         f"- Promedio reciente en gráfico: {prom_actual:.1f} | Minutos promedio: {df_plot['MIN'].mean():.1f}\n\n"

@@ -90,10 +90,11 @@ def obtener_cuotas_vivo(deporte_codigo, api_key):
 @st.cache_data(ttl=3600)
 def obtener_props_evento_cache(ev_id, mercado_codigo, api_key):
     dom_odds = "api." + "the-odds-api.com"
+    mkts_todos = "player_points,player_rebounds,player_assists,player_threes,player_rebounds_alternate,player_assists_alternate,player_threes_alternate"
     try:
         resp_p = requests.get(
             f"https://{dom_odds}/v4/sports/basketball_nba/events/{ev_id}/odds",
-            params={"apiKey": api_key, "regions": "eu", "markets": mercado_codigo, "oddsFormat": "decimal"},
+            params={"apiKey": api_key, "regions": "us", "markets": mkts_todos, "oddsFormat": "decimal"},
             timeout=8
         )
         if resp_p.status_code == 200:
@@ -123,17 +124,26 @@ def buscar_linea_real_jugador(nombre_jugador, mercado_codigo):
 
         for ev in eventos:
             partido_txt = f"{ev.get('away_team', '')} @ {ev.get('home_team', '')}"
-            datos_p = obtener_props_evento_cache(ev["id"], mercado_codigo, api_key)           
+            datos_p = obtener_props_evento_cache(ev["id"], mercado_codigo, api_key)        
             for bm in datos_p.get("bookmakers", []):
                 for m in bm.get("markets", []):
-                    if m.get("key") == mercado_codigo:
+                    if m.get("key") in (mercado_codigo, f"{mercado_codigo}_alternate"):
                         for out in m.get("outcomes", []):
                             desc_n = norm(out.get("description", ""))
-                            if out.get("name") == "Over" and (desc_n == nombre_objetivo or (len(apellido_obj) > 3 and apellido_obj in desc_n and nombre_objetivo[:3] in desc_n)):
-                                return float(out.get("point")), float(out.get("price")), partido_txt, bm.get("title", "Casa")
+                            if out.get("name") == "Over" and (
+                                desc_n == nombre_objetivo
+                                or (len(apellido_obj) > 3 and apellido_obj in desc_n and nombre_objetivo[:3] in desc_n)
+                            ):
+                                return (
+                                    float(out.get("point")),
+                                    float(out.get("price")),
+                                    partido_txt,
+                                    bm.get("title", "Casa"),
+                                )
     except Exception:
         pass
     return None, None, "Sin prop abierto hoy para este jugador", None
+
 
 col_logo, col_titulo = st.columns([1, 6], gap="small")
 with col_logo:
@@ -156,7 +166,7 @@ with tab_nba:
 
     todos_jugadores = players.get_active_players()
     nombres = sorted([j['full_name'] for j in todos_jugadores])
-    idx_def = nombres.index("Herbert Jones") if "Herbert Jones" in nombres else nombres.index("Stephen Curry")
+    idx_def = nombres.index("Stephen Curry") if "Stephen Curry" in nombres else nombres.index("Stephen Curry")
 
     mapa_odds_mkt = {
         "Puntos (PTS)": "player_points",

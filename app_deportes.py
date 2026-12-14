@@ -156,7 +156,7 @@ with tab_nba:
 
     todos_jugadores = players.get_active_players()
     nombres = sorted([j['full_name'] for j in todos_jugadores])
-    idx_def = nombres.index("Herbert Jones") if "Herbert Jones" in nombres else nombres.index("Stephen Curry")
+    idx_def = nombres.index("Luka Doncic") if "Luka Doncic" in nombres else nombres.index("Stephen Curry")
 
     mapa_odds_mkt = {
         "Puntos (PTS)": "player_points",

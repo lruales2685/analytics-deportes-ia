@@ -1599,13 +1599,16 @@ with tab_vivo:
                                     ids_encuentro.append(tm.get("id"))
 
                             jugadores_partido = []
+                            jugadores_partido = []
                             for tid in ids_encuentro:
                                 ros = requests.get(f"https://{dom_e}/apis/site/v2/sports/basketball/nba/teams/{tid}/roster", timeout=8).json()
+                                jug_equipo = []
                                 for elem in ros.get("athletes", []):
                                     if isinstance(elem, dict) and "items" in elem:
-                                        jugadores_partido.extend(elem["items"][:6])
+                                        jug_equipo.extend(elem["items"])
                                     elif isinstance(elem, dict) and "id" in elem:
-                                        jugadores_partido.append(elem)
+                                        jug_equipo.append(elem)
+                                jugadores_partido.extend(jug_equipo[:10])
 
                             def auditar_jugador_espn_web(atl):
                                 pid = atl.get("id")
@@ -1695,7 +1698,7 @@ with tab_vivo:
                                 return res_j
 
                             with ThreadPoolExecutor(max_workers=10) as ex:
-                                for lista_r in ex.map(auditar_jugador_espn_web, jugadores_partido[:18]):
+                                for lista_r in ex.map(auditar_jugador_espn_web, jugadores_partido[:20]):
                                     oportunidades_nba.extend(lista_r)
                         except Exception:
                             pass

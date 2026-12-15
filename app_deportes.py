@@ -794,7 +794,7 @@ with tab_futbol:
             for col_g, df_g, nombre_g in [(g_col1, df_loc_ht.head(10).iloc[::-1], eq_local_sel), (g_col2, df_vis_ht.head(10).iloc[::-1], eq_visita_sel)]:
                 with col_g:
                     colores_g = ['#00E676' if v >= 2 else '#FF5252' for v in df_g["Goles_1T"]]
-                    etq_g = [f"{r['Fecha'][5:]}<br>{r['Rival']}<br>({r['Marcador_1T']})" for _, r in df_g.iterrows()]
+                    etq_g = [f"{r['Fecha'][10:]}<br>{r['Rival']}<br>({r['Marcador_1T']})" for _, r in df_g.iterrows()]
                     fig_g = go.Figure()
                     fig_g.add_trace(go.Bar(
                         x=etq_g, y=df_g["Goles_1T"], marker_color=colores_g,
@@ -1599,7 +1599,6 @@ with tab_vivo:
                                     ids_encuentro.append(tm.get("id"))
 
                             jugadores_partido = []
-                            jugadores_partido = []
                             for tid in ids_encuentro:
                                 ros = requests.get(f"https://{dom_e}/apis/site/v2/sports/basketball/nba/teams/{tid}/roster", timeout=8).json()
                                 jug_equipo = []
@@ -1608,7 +1607,12 @@ with tab_vivo:
                                         jug_equipo.extend(elem["items"])
                                     elif isinstance(elem, dict) and "id" in elem:
                                         jug_equipo.append(elem)
-                                jugadores_partido.extend(jug_equipo[:10])
+                                jugadores_partido.extend(jug_equipo[:16])
+
+                            # Priorizamos primero a los jugadores que ya tienen cuotas abiertas en vivo
+                            jugadores_partido.sort(
+                                key=lambda a: 0 if any(a.get("displayName", "").lower() == k[0] for k in mapa_cuotas_vivo) else 1
+                            )
 
                             def auditar_jugador_espn_web(atl):
                                 pid = atl.get("id")
@@ -1697,8 +1701,8 @@ with tab_vivo:
                                     pass
                                 return res_j
 
-                            with ThreadPoolExecutor(max_workers=10) as ex:
-                                for lista_r in ex.map(auditar_jugador_espn_web, jugadores_partido[:20]):
+                            with ThreadPoolExecutor(max_workers=16) as ex:
+                                for lista_r in ex.map(auditar_jugador_espn_web, jugadores_partido[:32]):
                                     oportunidades_nba.extend(lista_r)
                         except Exception:
                             pass

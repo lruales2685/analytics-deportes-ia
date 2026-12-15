@@ -474,7 +474,7 @@ with tab_futbol:
         "🏴󠁧󠁢󠁥󠁮󠁧󠁿 Championship (Inglaterra 2ª)": {"espn": "eng.2", "odds": "soccer_efl_champ"},
         "🏆 FA Cup (Inglaterra)": {"espn": "eng.fa", "odds": "soccer_fa_cup"},
         "🇪🇸 LaLiga (España)": {"espn": "esp.1", "odds": "soccer_spain_la_liga"},
-        "🇪🇸 Copa del Rey (España)": ("esp.copa_del_rey", "soccer_spain_copa_del_rey"),
+        "🇪🇸 Copa del Rey (España)": {"espn": "esp.copa_del_rey", "odds": "soccer_spain_copa_del_rey"},
         "🇪🇸 LaLiga 2 (España 2ª)": {"espn": "esp.2", "odds": "soccer_spain_segunda_division"},
         "🇮🇹 Serie A (Italia)": {"espn": "ita.1", "odds": "soccer_italy_serie_a"},
         "🇮🇹 Serie B (Italia 2ª)": {"espn": "ita.2", "odds": "soccer_italy_serie_b"},

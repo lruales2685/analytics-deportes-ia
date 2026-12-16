@@ -1896,8 +1896,8 @@ with tab_parlay:
                                 prom_10 = u10.mean()
                                 if prom_10 < 5.0:
                                     continue
-                                lin = round(prom_10 * 2) / 2 - 0.5
-                                cuo, casa = 1.90, "Línea Estándar NBA"
+                            lin = round(prom_10 * 2) / 2 - 0.5
+                            cuo, casa = 1.90, "Línea Estándar NBA"
 
                             prob_p = ((df_g[col_c].head(5) > lin).mean() * 50) + ((u10 > lin).mean() * 30) + ((df_g[col_c] > lin).mean() * 20)
                             if prob_p >= 60.0 and cuo >= 1.25:

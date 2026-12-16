@@ -1769,7 +1769,7 @@ with tab_parlay:
             key="dep_parlay_sel"
         )
     with cp2:
-        cuota_objetivo = st.number_input("Cuota Combinada Mínima:", min_value=10.0, max_value=500.0, value=100.0, step=10.0, key="cuota_obj_parlay")
+        cuota_objetivo = st.number_input("Cuota Combinada Mínima:", min_value=10.0, max_value=1000.0, value=200.0, step=10.0, key="cuota_obj_parlay")
     with cp3:
         prob_min_pata = st.slider("Prob. Individual Mínima (%):", min_value=65, max_value=90, value=80, step=5, key="prob_min_parlay")
 
@@ -2052,15 +2052,13 @@ with tab_parlay:
 
             st.markdown("---")
 
-            # BOLETO 2: COMBINADA SELECTIVA IA CUOTA 100+ (MÁXIMO 8 PATAS, SIN PISO Y PROB. OBJETIVO ~70%+)
-            # Filtramos cuotas principales (>= 1.78) para alcanzar cuota >= 100 en máximo 8 selecciones
-            df_cand_b2 = df_cand_all[(df_cand_all["Cuota"] >= 1.78) & (df_cand_all["Prob. Individual (%)"] >= 65.0)].copy()
-            if len(df_cand_b2) < 8:
-                df_cand_b2 = df_cand_all[df_cand_all["Cuota"] >= 1.65].copy()
-            if len(df_cand_b2) < 8:
+            # BOLETO 2: COMBINADA SELECTIVA IA CUOTA 200+ (LIBRE HASTA MÁXIMO 12 PATAS, SIN PISO)
+            df_cand_b2 = df_cand_all[(df_cand_all["Cuota"] >= 1.65) & (df_cand_all["Prob. Individual (%)"] >= 65.0)].copy()
+            if len(df_cand_b2) < 10:
+                df_cand_b2 = df_cand_all[df_cand_all["Cuota"] >= 1.45].copy()
+            if len(df_cand_b2) < 10:
                 df_cand_b2 = df_cand_all.copy()
 
-            # Ordenamos priorizando probabilidad individual (>= 70%) y cuota para llegar a 100+ en <= 8 patas
             df_cand_b2 = df_cand_b2.sort_values(by=["Prob. Individual (%)", "Cuota"], ascending=[False, False]).reset_index(drop=True)
 
             boleto_100 = []
@@ -2069,7 +2067,7 @@ with tab_parlay:
             jugadores_usados_100 = set()
 
             for _, fila in df_cand_b2.iterrows():
-                if len(boleto_100) >= 8:
+                if len(boleto_100) >= 12:
                     break
                 nom_jug_pata = next(iter(str(fila["Selección (Pick)"]).split(" — ")), "")
                 if nom_jug_pata in jugadores_usados_100:
@@ -2078,14 +2076,14 @@ with tab_parlay:
                 boleto_100.append(fila)
                 cuota_acum_100 *= float(fila["Cuota"])
                 prob_conj_100 *= (float(fila["Prob. Individual (%)"]) / 100.0)
-                if cuota_acum_100 >= cuota_objetivo and len(boleto_100) >= 6:
+                if cuota_acum_100 >= cuota_objetivo:
                     break
 
             df_boleto_100 = pd.DataFrame(boleto_100).drop(columns=["Piso / Respaldo"], errors="ignore")
-            st.markdown(f"### 🚀 Boleto 2: Combinada Selectiva IA Cuota {cuota_objetivo:.0f}+ (Máx. 8 Patas | Sin Piso)")
+            st.markdown(f"### 🚀 Boleto 2: Combinada Selectiva IA Cuota {cuota_objetivo:.0f}+ (Libre hasta 12 Patas | Sin Piso)")
             bm1, bm2, bm3, bm4 = st.columns(4)
             bm1.metric("Cuota Combinada Total", f"{cuota_acum_100:.2f}", delta=f"Meta: {cuota_objetivo:.0f}+")
-            bm2.metric("Selecciones (Patas)", f"{len(df_boleto_100)}", delta="Límite estricto: ≤ 8 patas")
+            bm2.metric("Selecciones (Patas)", f"{len(df_boleto_100)}", delta="Libre (Máx. 12 patas)")
             bm3.metric("Prob. Promedio por Pata", f"{df_boleto_100['Prob. Individual (%)'].mean():.1f}%", delta="Objetivo IA ≥ 70%")
             bm4.metric("Prob. Matemática Conjunta", f"{prob_conj_100 * 100:.2f}%", delta="Stake Recreativo")
 

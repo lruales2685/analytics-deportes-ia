@@ -1786,39 +1786,76 @@ with tab_parlay:
             # MODO 1: COMBINADA EXCLUSIVA NBA (TODA LA FECHA DE HOY)
             # =========================================================
             if "NBA" in dep_parlay:
-                hoy_str = datetime.date.today().strftime("%Y%m%d")
-                sb_nba = requests.get(f"https://{dom_e}/apis/site/v2/sports/basketball/nba/scoreboard", params={"dates": hoy_str}, timeout=8).json()
-                eventos_hoy = sb_nba.get("events", [])
+                hoy_ec = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=-5))).date()
+                fechas_nba_hoy = [hoy_ec.strftime("%Y%m%d"), (hoy_ec + datetime.timedelta(days=1)).strftime("%Y%m%d")]
 
-                # Descargamos cuotas de eventos NBA de hoy (1 sola llamada general + caché)
+                eventos_hoy = []
+                ids_ev_vistos = set()
+                for f_nb in fechas_nba_hoy:
+                    try:
+                        sb_nba = requests.get(f"https://{dom_e}/apis/site/v2/sports/basketball/nba/scoreboard", params={"dates": f_nb}, timeout=8).json()
+                        for ev in sb_nba.get("events", []):
+                            comp = next(iter(ev.get("competitions", [])), {})
+                            if comp.get("status", {}).get("type", {}).get("completed", False):
+                                continue
+                            fecha_iso = ev.get("date", "")
+                            try:
+                                dt_ec = datetime.datetime.fromisoformat(fecha_iso.replace("Z", "+00:00")) - datetime.timedelta(hours=5)
+                                if dt_ec.date() != hoy_ec:
+                                    continue
+                            except Exception:
+                                pass
+                            if ev.get("id") not in ids_ev_vistos:
+                                ids_ev_vistos.add(ev.get("id"))
+                                eventos_hoy.append(ev)
+                    except Exception:
+                        continue
+
+                # Descargamos cuotas de TODOS los eventos NBA de hoy (usando la caché para no gastar créditos extra)
                 evs_odds_nba, _ = obtener_cuotas_vivo("basketball_nba", api_key_p) if api_key_p else ([], "")
                 mapa_props_hoy = {}
+                jugadores_vivo_set = set()
                 if isinstance(evs_odds_nba, list):
-                    for ev_o in evs_odds_nba[:10]:
+                    for ev_o in evs_odds_nba:
                         p_ev = obtener_props_evento_cache(ev_o["id"], "player_points,player_rebounds,player_assists,player_threes", api_key_p)
                         for bm in p_ev.get("bookmakers", []):
                             for m in bm.get("markets", []):
                                 mk = m.get("key")
                                 for out in m.get("outcomes", []):
                                     if out.get("name") == "Over":
-                                        cl = (out.get("description", "").lower(), mk)
-                                        if cl not in mapa_props_hoy:
+                                        j_desc = out.get("description", "").strip()
+                                        cl = (j_desc.lower(), mk)
+                                        if j_desc and cl not in mapa_props_hoy:
                                             mapa_props_hoy[cl] = (float(out.get("point", 0)), float(out.get("price", 0)), bm.get("title", "Casa"))
+                                            jugadores_vivo_set.add(j_desc.lower())
 
-                # Recolectamos titulares y rotación principal de todos los partidos de hoy
+                # Recolectamos jugadores de TODOS los partidos de hoy sin dejar juegos fuera
                 lista_jugs_fecha = []
+                ids_jug_vistos = set()
                 for ev in eventos_hoy:
                     comp = next(iter(ev.get("competitions", [])), {})
-                    for c in comp.get("competitors", []):
+                    comps_ev = comp.get("competitors", [])
+                    nom_partido_corto = " vs ".join([c.get("team", {}).get("abbreviation", "NBA") for c in comps_ev])
+                    for c in comps_ev:
                         tid = c.get("team", {}).get("id")
-                        eq_nom = c.get("team", {}).get("shortDisplayName", "NBA")
                         if tid:
-                            ros = requests.get(f"https://{dom_e}/apis/site/v2/sports/basketball/nba/teams/{tid}/roster", timeout=6).json()
-                            for elem in ros.get("athletes", []):
-                                items = elem.get("items", []) if isinstance(elem, dict) and "items" in elem else ([elem] if isinstance(elem, dict) and "id" in elem else [])
-                                for atl in items[:5]:
-                                    atl["equipo_corto"] = eq_nom
-                                    lista_jugs_fecha.append(atl)
+                            try:
+                                ros = requests.get(f"https://{dom_e}/apis/site/v2/sports/basketball/nba/teams/{tid}/roster", timeout=6).json()
+                                jug_eq = []
+                                for elem in ros.get("athletes", []):
+                                    if isinstance(elem, dict) and "items" in elem:
+                                        jug_eq.extend(elem["items"])
+                                    elif isinstance(elem, dict) and "id" in elem:
+                                        jug_eq.append(elem)
+                                # Priorizamos quienes tienen cuota en vivo y tomamos los 8 principales de cada equipo
+                                jug_eq.sort(key=lambda a: 0 if a.get("displayName", "").lower() in jugadores_vivo_set else 1)
+                                for atl in jug_eq[:8]:
+                                    if atl.get("id") not in ids_jug_vistos:
+                                        ids_jug_vistos.add(atl.get("id"))
+                                        atl["equipo_corto"] = nom_partido_corto
+                                        lista_jugs_fecha.append(atl)
+                            except Exception:
+                                continue
 
                 def evaluar_pata_nba(atl):
                     pid = atl.get("id")
@@ -1859,7 +1896,7 @@ with tab_parlay:
                             prob_p = ((df_g[col_c].head(5) > lin).mean() * 50) + ((u10 > lin).mean() * 30) + ((df_g[col_c] > lin).mean() * 20)
                             if prob_p >= 65.0 and cuo >= 1.25:
                                 res.append({
-                                    "Evento / Equipo": atl.get("equipo_corto", "NBA"),
+                                    "Evento / Partido": atl.get("equipo_corto", "NBA"),
                                     "Selección (Pick)": f"{j_nom} — Over {lin} {m_nom}",
                                     "Piso / Respaldo": f"Piso 8/10: {piso_8}",
                                     "Casa": casa,
@@ -1870,8 +1907,8 @@ with tab_parlay:
                         pass
                     return res
 
-                with ThreadPoolExecutor(max_workers=15) as ex:
-                    for r_l in ex.map(evaluar_pata_nba, lista_jugs_fecha[:50]):
+                with ThreadPoolExecutor(max_workers=20) as ex:
+                    for r_l in ex.map(evaluar_pata_nba, lista_jugs_fecha[:120]):
                         candidatos_parlay.extend(r_l)
 
             # =========================================================

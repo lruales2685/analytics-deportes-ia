@@ -1985,7 +1985,7 @@ with tab_parlay:
             df_boleto = pd.DataFrame(boleto)
             bm1, bm2, bm3, bm4 = st.columns(4)
             bm1.metric("Cuota Combinada Total", f"{cuota_acum:.2f}", delta=f"Meta: {cuota_objetivo:.0f}+")
-            bm2.metric("Selecciones (Patas)", f"{len(df_boleto)}", delta=dep_parlay.split())
+            bm2.metric("Selecciones (Patas)", f"{len(df_boleto)}", delta=next(iter(dep_parlay.split()[1:2]), "Deporte"))
             bm3.metric("Prob. Promedio por Pata", f"{df_boleto['Prob. Individual (%)'].mean():.1f}%", delta=f"Filtro ≥ {prob_min_pata}%")
             bm4.metric("Prob. Matemática Conjunta", f"{prob_conjunta * 100:.2f}%", delta="Riesgo Alto / Stake Bajo")
 

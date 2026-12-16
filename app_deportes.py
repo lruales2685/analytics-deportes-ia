@@ -2061,8 +2061,8 @@ with tab_parlay:
 
             st.markdown("#### 🤖 Auditoría Integral de la Jornada y Ambos Boletos con IA")
             with st.spinner("Analizando toda la fecha, las selecciones élite y la estructura de cuota 100+..."):
-                res_seg = "\n".join([f"- {r['Evento / Equipo']}: {r['Selección (Pick)']} (@{r['Cuota']} | {r['Prob. Individual (%)']}%)" for _, r in df_elite.iterrows()])
-                res_100 = "\n".join([f"- {r['Evento / Equipo']}: {r['Selección (Pick)']} (@{r['Cuota']} | {r['Prob. Individual (%)']}%)" for _, r in df_boleto_100.iterrows()])
+                res_seg = "\n".join([f"- {r.get('Evento / Partido', r.get('Evento / Equipo', ''))}: {r['Selección (Pick)']} (@{r['Cuota']} | {r['Prob. Individual (%)']}%)" for _, r in df_elite.iterrows()])
+                res_100 = "\n".join([f"- {r.get('Evento / Partido', r.get('Evento / Equipo', ''))}: {r['Selección (Pick)']} (@{r['Cuota']} | {r['Prob. Individual (%)']}%)" for _, r in df_boleto_100.iterrows()])
                 prompt_parlay = (
                     f"Actúa como Director de Riesgos de LR Sports Analytics. Audita los dos boletos generados para toda la jornada de {dep_parlay}:\n"
                     f"BOLETO 1 (ALTA SEGURIDAD - Cuota {cuota_segura:.2f}):\n{res_seg}\n\n"

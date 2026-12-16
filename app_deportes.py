@@ -1890,8 +1890,14 @@ with tab_parlay:
                             else:
                                 if piso_8 < 4:
                                     continue
-                                lin = float(piso_8) - 0.5
-                                cuo, casa = 1.38, "Línea Alternativa ESPN"
+                            if info_v:
+                                lin, cuo, casa = info_v
+                            else:
+                                prom_10 = u10.mean()
+                                if prom_10 < 5.0:
+                                    continue
+                                lin = round(prom_10 * 2) / 2 - 0.5
+                                cuo, casa = 1.90, "Línea Estándar NBA"
 
                             prob_p = ((df_g[col_c].head(5) > lin).mean() * 50) + ((u10 > lin).mean() * 30) + ((df_g[col_c] > lin).mean() * 20)
                             if prob_p >= 60.0 and cuo >= 1.25:
@@ -2002,13 +2008,13 @@ with tab_parlay:
                         continue
 
                 # =========================================================
-        # ENSAMBLAJE DE DOBLE BOLETO: ALTA SEGURIDAD + CUOTA 100+/200+
+                # =========================================================
+        # ENSAMBLAJE DE DOBLE BOLETO: ALTA SEGURIDAD + CUOTA 100+ (MÁX. 8 PATAS)
         # =========================================================
         if not candidatos_parlay:
             st.warning(f"No se encontraron selecciones disponibles en {dep_parlay} hoy.")
         else:
             df_cand_all = pd.DataFrame(candidatos_parlay).sort_values(by="Prob. Individual (%)", ascending=False).reset_index(drop=True)
-            # Evitamos repetir exactamente la misma selección pero permitimos varios jugadores distintos de un mismo equipo
             df_cand_all = df_cand_all.drop_duplicates(subset=["Selección (Pick)"]).reset_index(drop=True)
 
             # BOLETO 1: COMBINADA DE ALTA SEGURIDAD (HASTA 5 PATAS, CUOTA >= 1.50 SIN TOPE MÁXIMO Y PROB >= 80%)
@@ -2044,24 +2050,17 @@ with tab_parlay:
             s4.metric("Prob. Conjunta Boleto", f"{prob_segura * 100:.1f}%", delta="Alto Valor EV+")
             st.dataframe(df_elite, use_container_width=True, hide_index=True)
 
-            st.markdown("### 🛡️ Boleto 1: Combinada de Alta Seguridad (Selecciones Élite)")
-            s1, s2, s3, s4 = st.columns(4)
-            s1.metric("Cuota Combinada Segura", f"{cuota_segura:.2f}", delta="Corto Alcance")
-            s2.metric("Selecciones (Patas)", f"{len(df_elite)}", delta=next(iter(dep_parlay.split()[1:2]), "Deporte"))
-            s3.metric("Prob. Promedio por Pata", f"{df_elite['Prob. Individual (%)'].mean():.1f}%", delta="Filtro Élite")
-            s4.metric("Prob. Conjunta Boleto", f"{prob_segura * 100:.1f}%", delta="Alta Consistencia")
-            st.dataframe(df_elite, use_container_width=True, hide_index=True)
-
             st.markdown("---")
 
-            # BOLETO 2: COMBINADA OBJETIVO CUOTA 100+ (6 A 8 PATAS CON LÍNEAS PRINCIPALES SIN RESTRICCIÓN DE PISO)
-            df_cand_b2 = df_cand_all[df_cand_all["Cuota"] >= 1.70].copy()
-            if len(df_cand_b2) < 6:
-                df_cand_b2 = df_cand_all[df_cand_all["Cuota"] >= 1.50].copy()
-            if df_cand_b2.empty:
+            # BOLETO 2: COMBINADA SELECTIVA IA CUOTA 100+ (MÁXIMO 8 PATAS, SIN PISO Y PROB. OBJETIVO ~70%+)
+            # Filtramos cuotas principales (>= 1.78) para alcanzar cuota >= 100 en máximo 8 selecciones
+            df_cand_b2 = df_cand_all[(df_cand_all["Cuota"] >= 1.78) & (df_cand_all["Prob. Individual (%)"] >= 65.0)].copy()
+            if len(df_cand_b2) < 8:
+                df_cand_b2 = df_cand_all[df_cand_all["Cuota"] >= 1.65].copy()
+            if len(df_cand_b2) < 8:
                 df_cand_b2 = df_cand_all.copy()
 
-            # Ordenamos por mayor Probabilidad Individual (%) para armar una combinada corta de 6 a 8 patas
+            # Ordenamos priorizando probabilidad individual (>= 70%) y cuota para llegar a 100+ en <= 8 patas
             df_cand_b2 = df_cand_b2.sort_values(by=["Prob. Individual (%)", "Cuota"], ascending=[False, False]).reset_index(drop=True)
 
             boleto_100 = []
@@ -2070,6 +2069,8 @@ with tab_parlay:
             jugadores_usados_100 = set()
 
             for _, fila in df_cand_b2.iterrows():
+                if len(boleto_100) >= 8:
+                    break
                 nom_jug_pata = next(iter(str(fila["Selección (Pick)"]).split(" — ")), "")
                 if nom_jug_pata in jugadores_usados_100:
                     continue
@@ -2079,36 +2080,33 @@ with tab_parlay:
                 prob_conj_100 *= (float(fila["Prob. Individual (%)"]) / 100.0)
                 if cuota_acum_100 >= cuota_objetivo and len(boleto_100) >= 6:
                     break
-                if len(boleto_100) >= 8 and cuota_acum_100 >= cuota_objetivo:
-                    break
 
             df_boleto_100 = pd.DataFrame(boleto_100).drop(columns=["Piso / Respaldo"], errors="ignore")
-            st.markdown(f"### 🚀 Boleto 2: Combinada Selectiva IA Cuota {cuota_objetivo:.0f}+ (Sin Filtro de Piso)")
+            st.markdown(f"### 🚀 Boleto 2: Combinada Selectiva IA Cuota {cuota_objetivo:.0f}+ (Máx. 8 Patas | Sin Piso)")
             bm1, bm2, bm3, bm4 = st.columns(4)
             bm1.metric("Cuota Combinada Total", f"{cuota_acum_100:.2f}", delta=f"Meta: {cuota_objetivo:.0f}+")
-            bm2.metric("Selecciones (Patas)", f"{len(df_boleto_100)}", delta="Formato Corto (6-8 patas)")
-            bm3.metric("Prob. Promedio por Pata", f"{df_boleto_100['Prob. Individual (%)'].mean():.1f}%", delta="Líneas Principales")
+            bm2.metric("Selecciones (Patas)", f"{len(df_boleto_100)}", delta="Límite estricto: ≤ 8 patas")
+            bm3.metric("Prob. Promedio por Pata", f"{df_boleto_100['Prob. Individual (%)'].mean():.1f}%", delta="Objetivo IA ≥ 70%")
             bm4.metric("Prob. Matemática Conjunta", f"{prob_conj_100 * 100:.2f}%", delta="Stake Recreativo")
 
             st.dataframe(df_boleto_100, use_container_width=True, hide_index=True)
 
             st.markdown("#### 🤖 Selección Curada y Auditoría Integral de la Jornada con IA")
-            with st.spinner("La IA está analizando toda la jornada para validar ambos boletos..."):
+            with st.spinner("La IA está evaluando toda la jornada y validando las 8 selecciones..."):
                 res_seg = "\n".join([f"- {r.get('Evento / Partido', r.get('Evento / Equipo', ''))}: {r['Selección (Pick)']} (@{r['Cuota']} | {r['Prob. Individual (%)']}%)" for _, r in df_elite.iterrows()])
                 res_100 = "\n".join([f"- {r.get('Evento / Partido', r.get('Evento / Equipo', ''))}: {r['Selección (Pick)']} (@{r['Cuota']} | {r['Prob. Individual (%)']}%)" for _, r in df_boleto_100.iterrows()])
-                top_extra = "\n".join([f"- {r.get('Evento / Partido', r.get('Evento / Equipo', ''))}: {r['Selección (Pick)']} (@{r['Cuota']} | {r['Prob. Individual (%)']}%)" for _, r in df_cand_b2.head(15).iterrows()])
 
                 prompt_parlay = (
                     f"Actúa como Director Cuantitativo de LR Sports Analytics. Revisa los dos boletos generados para hoy en {dep_parlay}:\n\n"
                     f"BOLETO 1 (ALTA SEGURIDAD - Cuota {cuota_segura:.2f} en {len(df_elite)} patas):\n{res_seg}\n\n"
-                    f"BOLETO 2 (SELECTIVO CUOTA {cuota_objetivo:.0f}+ SIN RESTRICCIÓN DE PISO - Cuota {cuota_acum_100:.2f} en {len(df_boleto_100)} patas):\n{res_100}\n\n"
-                    f"TOP 15 CANDIDATOS DEL DÍA POR PROBABILIDAD Y CUOTA:\n{top_extra}\n\n"
+                    f"BOLETO 2 (SELECTIVO CUOTA {cuota_objetivo:.0f}+ EN MÁXIMO 8 PATAS - Cuota {cuota_acum_100:.2f} en {len(df_boleto_100)} patas, Prob. Promedio {df_boleto_100['Prob. Individual (%)'].mean():.1f}%):\n{res_100}\n\n"
                     f"Entrega un análisis ejecutivo concreto en 3 puntos: "
-                    f"1) Diagnóstico de las {len(df_boleto_100)} selecciones del Boleto 2 (Cuota {cuota_acum_100:.2f}) y por qué su probabilidad ponderada respalda cada línea, "
-                    f"2) Qué ajuste o sustitución puntual sugieres entre los 15 candidatos del día para blindar aún más la combinada de cuota 100+, "
-                    f"3) Estrategia recomendada de gestión de capital (Stake principal para Boleto 1 vs Stake recreativo 0.25% para Boleto 2)."
+                    f"1) Evaluación estadística del Boleto 1 de Alta Seguridad (cuotas ≥ 1.50), "
+                    f"2) Diagnóstico de las {len(df_boleto_100)} patas del Boleto 2 (Cuota {cuota_acum_100:.2f}) y por qué su consistencia promedio (~{df_boleto_100['Prob. Individual (%)'].mean():.0f}%) las convierte en las mejores opciones de alto multiplicador sin depender de 15 selecciones, "
+                    f"3) Estrategia recomendada de gestión de capital."
                 )
                 st.info(consultar_ia_segura(prompt_parlay))
+
 
 
 

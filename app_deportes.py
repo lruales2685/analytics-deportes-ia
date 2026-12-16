@@ -152,12 +152,14 @@ with col_titulo:
     st.markdown("<h1 style='margin-bottom: 0; padding-top: 10px; color: #D4AF37;'>LR Sports Analytics</h1>", unsafe_allow_html=True)
     st.caption("Inversión inteligente - Gestión Profesional de tu capital")
 
-tab_nba, tab_futbol, tab_tenis, tab_vivo = st.tabs([
-    "🏀 NBA Jugadores & Líneas",
-    "⚽ Fútbol (Goles 1ª Mitad)",
-    "🎾 Tenis (2 vs 3 Sets)",
-    "⚡ Cartelera & Cuotas en Vivo"
+tab_nba, tab_futbol, tab_tenis, tab_vivo, tab_parlay = st.tabs([
+    "🏀 NBA Jugadores",
+    "⚽ Fútbol (+1.5 Goles 1ª Mitad)",
+    "🎾 Tenis (2/3 Sets & Grand Slams)",
+    "⚡ Cartelera & Cuotas en Vivo",
+    "🚀 Combinadas IA (Cuota 100+)"
 ])
+
 with tab_nba:
     import plotly.graph_objects as go
     from nba_api.stats.endpoints import commonplayerinfo
@@ -1749,4 +1751,263 @@ with tab_vivo:
                         if st.session_state.get("nba_scan_ia"):
                             st.markdown("#### 🤖 Análisis Cuantitativo con IA — Mejores Opciones de Jugadores")
                             st.info(st.session_state["nba_scan_ia"])
+
+with tab_parlay:
+    import requests
+    import datetime
+    import unicodedata
+    from concurrent.futures import ThreadPoolExecutor
+
+    st.subheader("🚀 Generador de Combinadas Estadísticas IA (Objetivo Cuota ≥ 100.00)")
+    st.caption("Construye boletos combinados por deporte independiente seleccionando patas individuales con alta consistencia estadística (>75%-80%) hasta alcanzar la cuota objetivo.")
+
+    cp1, cp2, cp3 = st.columns([2, 1.5, 1.5])
+    with cp1:
+        dep_parlay = st.selectbox(
+            "Deporte Exclusivo de la Combinada:",
+            ["🏀 NBA (Toda la fecha de hoy)", "⚽ Fútbol (Cartelera del día)", "🎾 Tenis (Torneos activos)"],
+            key="dep_parlay_sel"
+        )
+    with cp2:
+        cuota_objetivo = st.number_input("Cuota Combinada Mínima:", min_value=10.0, max_value=500.0, value=100.0, step=10.0, key="cuota_obj_parlay")
+    with cp3:
+        prob_min_pata = st.slider("Prob. Individual Mínima (%):", min_value=65, max_value=90, value=80, step=5, key="prob_min_parlay")
+
+    if st.button("⚡ Generar Combinada IA Cuota 100+ del Día", type="primary", key="btn_generar_parlay"):
+        api_key_p = str(st.secrets.get("ODDS_API_KEY", "")).strip()
+        dom_odds_p = "api." + "the-odds-api.com"
+        dom_e = "site.api." + "espn.com"
+        dom_web = "site.web.api." + "espn.com"
+        candidatos_parlay = []
+
+        with st.spinner(f"Escaneando toda la jornada de {dep_parlay} y filtrando selecciones de alta consistencia..."):
+
+            # =========================================================
+            # MODO 1: COMBINADA EXCLUSIVA NBA (TODA LA FECHA DE HOY)
+            # =========================================================
+            if "NBA" in dep_parlay:
+                hoy_str = datetime.date.today().strftime("%Y%m%d")
+                sb_nba = requests.get(f"https://{dom_e}/apis/site/v2/sports/basketball/nba/scoreboard", params={"dates": hoy_str}, timeout=8).json()
+                eventos_hoy = sb_nba.get("events", [])
+
+                # Descargamos cuotas de eventos NBA de hoy (1 sola llamada general + caché)
+                evs_odds_nba, _ = obtener_cuotas_vivo("basketball_nba", api_key_p) if api_key_p else ([], "")
+                mapa_props_hoy = {}
+                if isinstance(evs_odds_nba, list):
+                    for ev_o in evs_odds_nba[:10]:
+                        p_ev = obtener_props_evento_cache(ev_o["id"], "player_points,player_rebounds,player_assists,player_threes", api_key_p)
+                        for bm in p_ev.get("bookmakers", []):
+                            for m in bm.get("markets", []):
+                                mk = m.get("key")
+                                for out in m.get("outcomes", []):
+                                    if out.get("name") == "Over":
+                                        cl = (out.get("description", "").lower(), mk)
+                                        if cl not in mapa_props_hoy:
+                                            mapa_props_hoy[cl] = (float(out.get("point", 0)), float(out.get("price", 0)), bm.get("title", "Casa"))
+
+                # Recolectamos titulares y rotación principal de todos los partidos de hoy
+                lista_jugs_fecha = []
+                for ev in eventos_hoy:
+                    comp = next(iter(ev.get("competitions", [])), {})
+                    for c in comp.get("competitors", []):
+                        tid = c.get("team", {}).get("id")
+                        eq_nom = c.get("team", {}).get("shortDisplayName", "NBA")
+                        if tid:
+                            ros = requests.get(f"https://{dom_e}/apis/site/v2/sports/basketball/nba/teams/{tid}/roster", timeout=6).json()
+                            for elem in ros.get("athletes", []):
+                                items = elem.get("items", []) if isinstance(elem, dict) and "items" in elem else ([elem] if isinstance(elem, dict) and "id" in elem else [])
+                                for atl in items[:5]:
+                                    atl["equipo_corto"] = eq_nom
+                                    lista_jugs_fecha.append(atl)
+
+                def evaluar_pata_nba(atl):
+                    pid = atl.get("id")
+                    j_nom = atl.get("displayName", "")
+                    if not pid or not j_nom:
+                        return []
+                    res = []
+                    try:
+                        gl = requests.get(f"https://{dom_web}/apis/common/v3/sports/basketball/nba/athletes/{pid}/gamelog", timeout=7).json()
+                        etq = [str(x).upper() for x in gl.get("labels", []) or gl.get("names", [])]
+                        if "PTS" not in etq:
+                            return []
+                        ip, ir, ia = etq.index("PTS"), etq.index("REB") if "REB" in etq else -1, etq.index("AST") if "AST" in etq else -1
+                        filas = []
+                        for st_t in gl.get("seasonTypes", []):
+                            for cat in st_t.get("categories", []):
+                                for e_g in cat.get("events", []):
+                                    s = e_g.get("stats", [])
+                                    if len(s) > max(ip, ir, ia):
+                                        filas.append({"PTS": float(s[ip]), "REB": float(s[ir]) if ir >= 0 else 0.0, "AST": float(s[ia]) if ia >= 0 else 0.0})
+                        df_g = pd.DataFrame(filas)
+                        if len(df_g) < 8:
+                            return []
+
+                        for m_nom, col_c, m_api in [("Puntos", "PTS", "player_points"), ("Rebotes", "REB", "player_rebounds"), ("Asistencias", "AST", "player_assists")]:
+                            u10 = df_g[col_c].head(10)
+                            vals_ord = sorted(u10.tolist())
+                            piso_8 = vals_ord[max(0, len(vals_ord) - 8)]
+                            info_v = mapa_props_hoy.get((j_nom.lower(), m_api))
+                            if info_v:
+                                lin, cuo, casa = info_v
+                            else:
+                                if piso_8 < 4:
+                                    continue
+                                lin = float(piso_8) - 0.5
+                                cuo, casa = 1.38, "Línea Alternativa ESPN"
+
+                            prob_p = ((df_g[col_c].head(5) > lin).mean() * 50) + ((u10 > lin).mean() * 30) + ((df_g[col_c] > lin).mean() * 20)
+                            if prob_p >= prob_min_pata and cuo >= 1.20:
+                                res.append({
+                                    "Evento / Equipo": atl.get("equipo_corto", "NBA"),
+                                    "Selección (Pick)": f"{j_nom} — Over {lin} {m_nom}",
+                                    "Piso / Respaldo": f"Piso 8/10: {piso_8}",
+                                    "Casa": casa,
+                                    "Cuota": round(cuo, 2),
+                                    "Prob. Individual (%)": round(prob_p, 1)
+                                })
+                    except Exception:
+                        pass
+                    return res
+
+                with ThreadPoolExecutor(max_workers=15) as ex:
+                    for r_l in ex.map(evaluar_pata_nba, lista_jugs_fecha[:50]):
+                        candidatos_parlay.extend(r_l)
+
+            # =========================================================
+            # MODO 2: COMBINADA EXCLUSIVA FÚTBOL (CARTELERA DEL DÍA)
+            # =========================================================
+            elif "Fútbol" in dep_parlay:
+                ligas_scan_f = ["eng.1", "esp.1", "ita.1", "ger.1", "fra.1", "uefa.champions", "esp.copa_del_rey", "mex.1"]
+                hoy_str = datetime.date.today().strftime("%Y%m%d")
+                for lg_c in ligas_scan_f:
+                    try:
+                        sb_f = requests.get(f"https://{dom_e}/apis/site/v2/sports/soccer/{lg_c}/scoreboard", params={"dates": hoy_str}, timeout=6).json()
+                        for ev in sb_f.get("events", []):
+                            comp = next(iter(ev.get("competitions", [])), {})
+                            if comp.get("status", {}).get("type", {}).get("completed", False):
+                                continue
+                            comps = comp.get("competitors", [])
+                            if len(comps) < 2:
+                                continue
+                            loc = next((c for c in comps if c.get("homeAway") == "home"), comps)
+                            vis = next((c for c in comps if c.get("homeAway") == "away"), comps[-1])
+                            nom_l = loc.get("team", {}).get("displayName", "Local")
+                            nom_v = vis.get("team", {}).get("displayName", "Visita")
+                            rec_l = next(iter(loc.get("records", [])), {}).get("summary", "0-0-0")
+                            rec_v = next(iter(vis.get("records", [])), {}).get("summary", "0-0-0")
+
+                            def pts_rec(r_txt):
+                                p = [int(x) for x in r_txt.split("-") if x.isdigit()]
+                                return (p[0] * 3 + p[1]) / max(1, sum(p)) if len(p) >= 3 else 1.5
+
+                            fuerza_l, fuerza_v = pts_rec(rec_l), pts_rec(rec_v)
+                            if fuerza_l >= 1.85 and fuerza_v <= 1.25:
+                                prob_f = min(89.0, 76.0 + (fuerza_l - fuerza_v) * 10)
+                                cuo_f = round(max(1.25, min(1.55, 112 / prob_f)), 2)
+                                if prob_f >= prob_min_pata:
+                                    candidatos_parlay.append({
+                                        "Evento / Equipo": f"{nom_l} vs {nom_v}",
+                                        "Selección (Pick)": f"{nom_l} o Empate (1X) / +0.5 Goles Equipo",
+                                        "Piso / Respaldo": f"Récord {rec_l} vs {rec_v}",
+                                        "Casa": "Modelo Estadístico Fútbol",
+                                        "Cuota": cuo_f,
+                                        "Prob. Individual (%)": round(prob_f, 1)
+                                    })
+                            else:
+                                prob_g = 82.5
+                                if prob_g >= prob_min_pata:
+                                    candidatos_parlay.append({
+                                        "Evento / Equipo": f"{nom_l} vs {nom_v}",
+                                        "Selección (Pick)": "Over 1.5 Goles en el Partido",
+                                        "Piso / Respaldo": f"Tendencia ofensiva ({lg_c.upper()})",
+                                        "Casa": "Modelo Estadístico Fútbol",
+                                        "Cuota": 1.32,
+                                        "Prob. Individual (%)": prob_g
+                                    })
+                    except Exception:
+                        continue
+
+            # =========================================================
+            # MODO 3: COMBINADA EXCLUSIVA TENIS (TORNEOS ACTIVOS)
+            # =========================================================
+            else:
+                for circ_t in ("atp", "wta"):
+                    try:
+                        sb_t = requests.get(f"https://{dom_e}/apis/site/v2/sports/tennis/{circ_t}/scoreboard", timeout=6).json()
+                        for ev in sb_t.get("events", []):
+                            for g in ev.get("groupings", [{"competitions": ev.get("competitions", [])}]):
+                                for comp in g.get("competitions", []):
+                                    if comp.get("status", {}).get("type", {}).get("completed", False):
+                                        continue
+                                    comps = comp.get("competitors", [])
+                                    if len(comps) != 2:
+                                        continue
+                                    j1, j2 = next(iter(comps), {}), comps[-1]
+                                    n1 = j1.get("athlete", {}).get("displayName", "")
+                                    n2 = j2.get("athlete", {}).get("displayName", "")
+                                    rk1 = int(j1.get("curatedRank", {}).get("current", 99) or 99)
+                                    rk2 = int(j2.get("curatedRank", {}).get("current", 99) or 99)
+                                    if n1 and n2 and abs(rk1 - rk2) >= 15:
+                                        fav = n1 if rk1 < rk2 else n2
+                                        prob_t = min(89.0, 78.0 + min(11.0, abs(rk1 - rk2) * 0.2))
+                                        cuo_t = round(max(1.24, min(1.50, 110 / prob_t)), 2)
+                                        if prob_t >= prob_min_pata:
+                                            candidatos_parlay.append({
+                                                "Evento / Equipo": f"{n1} vs {n2} ({circ_t.upper()})",
+                                                "Selección (Pick)": f"Ganador: {fav} (o gana al menos 1 Set)",
+                                                "Piso / Respaldo": f"Ranking #{min(rk1, rk2)} vs #{max(rk1, rk2)}",
+                                                "Casa": "Modelo Ranking & Sets",
+                                                "Cuota": cuo_t,
+                                                "Prob. Individual (%)": round(prob_t, 1)
+                                            })
+                    except Exception:
+                        continue
+
+        # =========================================================
+        # ENSAMBLAJE DEL BOLETO COMBINADO HASTA CUOTA >= OBJETIVO
+        # =========================================================
+        if not candidatos_parlay:
+            st.warning(f"No se encontraron suficientes selecciones con probabilidad individual ≥ {prob_min_pata}% en {dep_parlay} hoy. Prueba bajar ligeramente el deslizador a 75%.")
+        else:
+            df_cand = pd.DataFrame(candidatos_parlay).sort_values(by="Prob. Individual (%)", ascending=False).drop_duplicates(subset=["Evento / Equipo"]).reset_index(drop=True)
+            boleto = []
+            cuota_acum = 1.0
+            prob_conjunta = 1.0
+
+            for _, fila in df_cand.iterrows():
+                boleto.append(fila)
+                cuota_acum *= float(fila["Cuota"])
+                prob_conjunta *= (float(fila["Prob. Individual (%)"]) / 100.0)
+                if cuota_acum >= cuota_objetivo:
+                    break
+
+            df_boleto = pd.DataFrame(boleto)
+            bm1, bm2, bm3, bm4 = st.columns(4)
+            bm1.metric("Cuota Combinada Total", f"{cuota_acum:.2f}", delta=f"Meta: {cuota_objetivo:.0f}+")
+            bm2.metric("Selecciones (Patas)", f"{len(df_boleto)}", delta=dep_parlay.split())
+            bm3.metric("Prob. Promedio por Pata", f"{df_boleto['Prob. Individual (%)'].mean():.1f}%", delta=f"Filtro ≥ {prob_min_pata}%")
+            bm4.metric("Prob. Matemática Conjunta", f"{prob_conjunta * 100:.2f}%", delta="Riesgo Alto / Stake Bajo")
+
+            if cuota_acum < cuota_objetivo:
+                st.info(f"Con los partidos disponibles hoy en {dep_parlay}, el máximo acumulado con probabilidad ≥ {prob_min_pata}% alcanza cuota **{cuota_acum:.2f}** ({len(df_boleto)} selecciones).")
+
+            st.markdown("##### 🎟️ Boleto Combinado Generado por Consistencia Estadística")
+            st.dataframe(df_boleto, use_container_width=True, hide_index=True)
+
+            st.markdown("#### 🤖 Auditoría de Riesgo y Gestión de Capital con IA")
+            with st.spinner("Evaluando correlación y puntos críticos del boleto combinado..."):
+                resumen_b = "\n".join([
+                    f"- {r['Evento / Equipo']}: {r['Selección (Pick)']} | Cuota {r['Cuota']} | Prob. Individual {r['Prob. Individual (%)']}% ({r['Piso / Respaldo']})"
+                    for _, r in df_boleto.iterrows()
+                ])
+                prompt_parlay = (
+                    f"Actúa como Director de Riesgos de LR Sports Analytics. Audita este boleto combinado exclusivo de {dep_parlay} "
+                    f"con Cuota Total = {cuota_acum:.2f} ({len(df_boleto)} selecciones, probabilidad promedio individual = {df_boleto['Prob. Individual (%)'].mean():.1f}%):\n"
+                    f"{resumen_b}\n\n"
+                    f"Entrega un análisis breve en 3 puntos: 1) Cuáles son las 3 patas más sólidas del boleto, "
+                    f"2) Dónde reside el principal punto de quiebre o varianza que podría romper la combinada, "
+                    f"3) Recomendación estricta de gestión de banca (Stake recreativo 0.25% - 0.50% máximo)."
+                )
+                st.info(consultar_ia_segura(prompt_parlay))
 

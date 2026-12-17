@@ -21,8 +21,9 @@ def generar_pdf_reporte_lr(titulo_reporte, subtitulo, df_tabla, texto_ia=""):
             "—": "-", "–": "-", "•": "-", "≥": ">=", "≤": "<=",
             "🏀": "", "⚽": "", "🎾": "", "🚀": "", "🛡️": "",
             "📊": "", "📈": "", "📉": "", "✅": "[OK]", "❌": "[X]", "⚠️": "[!]",
-            "*": ""
+            "*": "", "\\ge": ">=", "\\le": "<=", "$": ""
         }
+
         txt = str(t)
         for k, v in reemplazos.items():
             txt = txt.replace(k, v)

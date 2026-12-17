@@ -13,76 +13,164 @@ cliente_ia = genai.Client(api_key=clave_gemini)
 def generar_pdf_reporte_lr(titulo_reporte, subtitulo, df_tabla, texto_ia=""):
     from fpdf import FPDF
     import datetime
+    import os
+    import re
 
     def limpiar_txt(t):
-        txt = str(t).replace("—", "-").replace("–", "-").replace("🏀", "").replace("⚽", "").replace("🎾", "").replace("🚀", "").replace("🛡️", "").replace("≥", ">=").replace("≤", "<=").replace("**", "").replace("### ", "").replace("## ", "")
+        reemplazos = {
+            "—": "-", "–": "-", "•": "-", "≥": ">=", "≤": "<=",
+            "🏀": "", "⚽": "", "🎾": "", "🚀": "", "🛡️": "",
+            "📊": "", "📈": "", "📉": "", "✅": "[OK]", "❌": "[X]", "⚠️": "[!]"
+        }
+        txt = str(t)
+        for k, v in reemplazos.items():
+            txt = txt.replace(k, v)
         return txt.encode("latin-1", "replace").decode("latin-1").strip()
 
-    pdf = FPDF(orientation="L", unit="mm", format="A4")
+    class PDFReporteLR(FPDF):
+        def header(self):
+            # Fondo oscuro en toda la página (estilo tablero Streamlit)
+            self.set_fill_color(14, 17, 23)
+            self.rect(0, 0, 297, 210, "F")
+
+            # Barra superior corporativa
+            self.set_fill_color(22, 27, 38)
+            self.rect(0, 0, 297, 26, "F")
+            self.set_draw_color(212, 175, 55)
+            self.line(0, 26, 297, 26)
+
+            # Logo si existe en la carpeta
+            x_inicio = 12
+            if os.path.exists("logo_lr.png.jpeg"):
+                try:
+                    self.image("logo_lr.png.jpeg", x=12, y=3, h=20)
+                    x_inicio = 36
+                except Exception:
+                    pass
+
+            self.set_text_color(212, 175, 55)
+            self.set_font("Helvetica", "B", 15)
+            self.set_xy(x_inicio, 5)
+            self.cell(150, 7, limpiar_txt("LR SPORTS ANALYTICS"), ln=True)
+
+            self.set_text_color(180, 190, 205)
+            self.set_font("Helvetica", "I", 9)
+            self.set_x(x_inicio)
+            self.cell(150, 5, limpiar_txt("Inversión inteligente - Gestión Profesional de tu capital"), ln=True)
+
+            fecha_ec = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=-5))).strftime("%Y-%m-%d %H:%M (ECT)")
+            self.set_xy(200, 9)
+            self.set_font("Helvetica", "", 9)
+            self.set_text_color(160, 175, 195)
+            self.cell(85, 6, limpiar_txt(f"Generado: {fecha_ec}"), align="R")
+
+            self.set_y(32)
+
+        def footer(self):
+            self.set_y(-12)
+            self.set_font("Helvetica", "I", 8)
+            self.set_text_color(120, 130, 145)
+            self.cell(0, 8, limpiar_txt(f"LR Sports Analytics | Documento Confidencial - Página {self.page_no()}"), align="C")
+
+    pdf = PDFReporteLR(orientation="L", unit="mm", format="A4")
+    pdf.set_auto_page_break(auto=True, margin=15)
     pdf.add_page()
 
-    # Encabezado corporativo LR Sports Analytics
-    pdf.set_fill_color(18, 22, 31)
-    pdf.rect(0, 0, 297, 28, "F")
-    pdf.set_text_color(212, 175, 55)
-    pdf.set_font("Helvetica", "B", 16)
-    pdf.set_xy(12, 6)
-    pdf.cell(0, 8, limpiar_txt("LR SPORTS ANALYTICS"), ln=True)
-
-    pdf.set_text_color(220, 220, 220)
-    pdf.set_font("Helvetica", "I", 9)
-    pdf.set_x(12)
-    pdf.cell(0, 5, limpiar_txt("Inversión inteligente - Gestión Profesional de tu capital"), ln=True)
-
-    fecha_ec = (datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=-5)))).strftime("%Y-%m-%d %H:%M (ECT)")
-    pdf.set_xy(200, 8)
-    pdf.set_font("Helvetica", "", 9)
-    pdf.cell(85, 6, limpiar_txt(f"Generado: {fecha_ec}"), align="R")
-
-    # Título del reporte
-    pdf.set_y(34)
-    pdf.set_text_color(20, 25, 35)
-    pdf.set_font("Helvetica", "B", 13)
+    # Título principal del reporte
+    pdf.set_text_color(255, 255, 255)
+    pdf.set_font("Helvetica", "B", 14)
     pdf.cell(0, 8, limpiar_txt(titulo_reporte), ln=True)
-    pdf.set_font("Helvetica", "", 10)
-    pdf.set_text_color(90, 95, 105)
-    pdf.cell(0, 6, limpiar_txt(subtitulo), ln=True)
-    pdf.ln(3)
 
-    # Tabla de resultados
+    pdf.set_font("Helvetica", "", 10)
+    pdf.set_text_color(155, 170, 190)
+    pdf.cell(0, 6, limpiar_txt(subtitulo), ln=True)
+    pdf.ln(4)
+
+    # Tabla de resultados (corregida la sangría para mostrar TODAS las filas)
     if df_tabla is not None and not df_tabla.empty:
         cols = list(df_tabla.columns)
         ancho_total = 273.0
         ancho_col = ancho_total / max(1, len(cols))
 
-        pdf.set_fill_color(28, 35, 48)
+        pdf.set_fill_color(28, 37, 54)
         pdf.set_text_color(212, 175, 55)
+        pdf.set_draw_color(55, 65, 85)
         pdf.set_font("Helvetica", "B", 8)
         for c in cols:
             pdf.cell(ancho_col, 8, limpiar_txt(str(c)[:22]), border=1, align="C", fill=True)
         pdf.ln()
 
         pdf.set_font("Helvetica", "", 8)
-        for idx, fila in df_tabla.iterrows():
-            fill = idx % 2 == 1
-        if fill:
-            pdf.set_fill_color(245, 247, 250)
-        else:
-            pdf.set_fill_color(255, 255, 255)
-            pdf.set_text_color(25, 30, 40)
+        for idx, (_, fila) in enumerate(df_tabla.iterrows()):
+            if idx % 2 == 1:
+                pdf.set_fill_color(20, 25, 35)
+            else:
+                pdf.set_fill_color(26, 32, 44)
+            pdf.set_text_color(235, 240, 248)
             for c in cols:
                 pdf.cell(ancho_col, 7, limpiar_txt(str(fila[c])[:28]), border=1, align="C", fill=True)
             pdf.ln()
-
-    # Diagnóstico IA
-    if texto_ia:
         pdf.ln(5)
-        pdf.set_text_color(18, 22, 31)
+
+    # Renderizado estructurado del resultado de la IA (igual que en pantalla)
+    if texto_ia:
+        # Encabezado de sección
+        pdf.set_fill_color(24, 33, 48)
+        pdf.set_draw_color(56, 189, 248)
+        pdf.set_text_color(56, 189, 248)
         pdf.set_font("Helvetica", "B", 11)
-        pdf.cell(0, 7, limpiar_txt("Auditoría Cuantitativa & Gestión de Capital (IA):"), ln=True)
-        pdf.set_font("Helvetica", "", 9)
-        pdf.set_text_color(45, 50, 60)
-        pdf.multi_cell(0, 5, limpiar_txt(texto_ia))
+        pdf.cell(0, 8, limpiar_txt("  AUDITORÍA CUANTITATIVA & ANÁLISIS DETALLADO (IA)"), border="L", ln=True, fill=True)
+        pdf.ln(3)
+
+        lineas = str(texto_ia).split("\n")
+        for linea in lineas:
+            linea_strip = linea.strip()
+            if not linea_strip:
+                pdf.ln(2)
+                continue
+
+            # Ignorar separadores markdown '---' y dibujar línea sutil
+            if linea_strip in ["---", "***", "___"]:
+                y_actual = pdf.get_y()
+                pdf.set_draw_color(45, 55, 72)
+                pdf.line(12, y_actual + 1, 285, y_actual + 1)
+                pdf.ln(3)
+                continue
+
+            # Títulos principales (### o ## o líneas numeradas en negrita)
+            if linea_strip.startswith("##") or re.match(r"^\*\*?\d+\.", linea_strip):
+                texto_titulo = linea_strip.replace("#", "").replace("**", "").strip()
+                pdf.ln(2)
+                pdf.set_fill_color(22, 30, 46)
+                pdf.set_text_color(96, 165, 250)  # Azul cian igual a la captura
+                pdf.set_font("Helvetica", "B", 10.5)
+                pdf.multi_cell(0, 6.5, limpiar_txt(texto_titulo), fill=True)
+                pdf.ln(1)
+
+            # Viñetas (* o -)
+            elif linea_strip.startswith("* ") or linea_strip.startswith("- "):
+                contenido = linea_strip[2:].strip()
+                # Si la viñeta tiene formato "**Clave:** Valor"
+                match_clave = re.match(r"^\*\*(.+?)\*\*(.*)", contenido)
+                if match_clave:
+                    clave = limpiar_txt("  • " + match_clave.group(1))
+                    valor = limpiar_txt(match_clave.group(2).replace("**", ""))
+                    pdf.set_text_color(212, 175, 55)  # Dorado para el concepto clave
+                    pdf.set_font("Helvetica", "B", 9)
+                    pdf.write(5.5, clave + " ")
+                    pdf.set_text_color(225, 232, 240)
+                    pdf.set_font("Helvetica", "", 9)
+                    pdf.multi_cell(0, 5.5, valor)
+                else:
+                    pdf.set_text_color(225, 232, 240)
+                    pdf.set_font("Helvetica", "", 9)
+                    pdf.multi_cell(0, 5.5, limpiar_txt("  • " + contenido.replace("**", "")))
+
+            # Párrafos normales
+            else:
+                pdf.set_text_color(215, 222, 232)
+                pdf.set_font("Helvetica", "", 9)
+                pdf.multi_cell(0, 5.5, limpiar_txt(linea_strip.replace("**", "")))
 
     return bytes(pdf.output())
 

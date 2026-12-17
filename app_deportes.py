@@ -20,7 +20,8 @@ def generar_pdf_reporte_lr(titulo_reporte, subtitulo, df_tabla, texto_ia=""):
         reemplazos = {
             "—": "-", "–": "-", "•": "-", "≥": ">=", "≤": "<=",
             "🏀": "", "⚽": "", "🎾": "", "🚀": "", "🛡️": "",
-            "📊": "", "📈": "", "📉": "", "✅": "[OK]", "❌": "[X]", "⚠️": "[!]"
+            "📊": "", "📈": "", "📉": "", "✅": "[OK]", "❌": "[X]", "⚠️": "[!]",
+            "*": ""
         }
         txt = str(t)
         for k, v in reemplazos.items():
@@ -29,11 +30,9 @@ def generar_pdf_reporte_lr(titulo_reporte, subtitulo, df_tabla, texto_ia=""):
 
     class PDFReporteLR(FPDF):
         def header(self):
-            # Fondo oscuro en toda la página
             self.set_fill_color(14, 17, 23)
             self.rect(0, 0, 297, 210, "F")
 
-            # Barra superior corporativa
             self.set_fill_color(22, 27, 38)
             self.rect(0, 0, 297, 26, "F")
             self.set_draw_color(212, 175, 55)
@@ -63,37 +62,29 @@ def generar_pdf_reporte_lr(titulo_reporte, subtitulo, df_tabla, texto_ia=""):
             self.set_text_color(160, 175, 195)
             self.cell(85, 6, limpiar_txt(f"Generado: {fecha_ec}"), align="R")
 
-            self.set_xy(12, 32)
+            self.set_xy(12, 31)
 
         def footer(self):
-            self.set_y(-12)
+            self.set_y(-11)
             self.set_x(12)
             self.set_font("Helvetica", "I", 8)
             self.set_text_color(120, 130, 145)
-            self.cell(273, 8, limpiar_txt(f"LR Sports Analytics | Documento Confidencial - Página {self.page_no()}"), align="C")
+            self.cell(273, 7, limpiar_txt(f"LR Sports Analytics | Documento Confidencial - Página {self.page_no()}"), align="C")
 
-    pdf = PDFReporteLR(orientation="L", unit="mm", format="A4")
-    pdf.set_margins(left=12, top=32, right=12)
-    pdf.set_auto_page_break(auto=True, margin=16)
-    pdf.add_page()
+    def dibujar_tabla(df_sub, titulo_bloque=None, color_borde=(212, 175, 55)):
+        if df_sub is None or df_sub.empty:
+            return
 
-    ANCHO_UTIL = 273.0  # 297mm A4 horizontal - 24mm de márgenes
+        if titulo_bloque:
+            pdf.set_x(12)
+            pdf.set_fill_color(24, 33, 48)
+            pdf.set_draw_color(*color_borde)
+            pdf.set_text_color(*color_borde)
+            pdf.set_font("Helvetica", "B", 10)
+            pdf.cell(ANCHO_UTIL, 7.5, limpiar_txt(f"  {titulo_bloque}"), border="L", ln=True, fill=True)
+            pdf.ln(1.5)
 
-    # Título principal del reporte
-    pdf.set_x(12)
-    pdf.set_text_color(255, 255, 255)
-    pdf.set_font("Helvetica", "B", 14)
-    pdf.multi_cell(ANCHO_UTIL, 8, limpiar_txt(titulo_reporte))
-
-    pdf.set_x(12)
-    pdf.set_font("Helvetica", "", 10)
-    pdf.set_text_color(155, 170, 190)
-    pdf.multi_cell(ANCHO_UTIL, 6, limpiar_txt(subtitulo))
-    pdf.ln(4)
-
-    # Tabla de resultados
-    if df_tabla is not None and not df_tabla.empty:
-        cols = list(df_tabla.columns)
+        cols = list(df_sub.columns)
         ancho_col = ANCHO_UTIL / max(1, len(cols))
 
         pdf.set_x(12)
@@ -102,11 +93,11 @@ def generar_pdf_reporte_lr(titulo_reporte, subtitulo, df_tabla, texto_ia=""):
         pdf.set_draw_color(55, 65, 85)
         pdf.set_font("Helvetica", "B", 8)
         for c in cols:
-            pdf.cell(ancho_col, 8, limpiar_txt(str(c)[:22]), border=1, align="C", fill=True)
+            pdf.cell(ancho_col, 7.5, limpiar_txt(str(c)[:24]), border=1, align="C", fill=True)
         pdf.ln()
 
         pdf.set_font("Helvetica", "", 8)
-        for idx, (_, fila) in enumerate(df_tabla.iterrows()):
+        for idx, (_, fila) in enumerate(df_sub.iterrows()):
             pdf.set_x(12)
             if idx % 2 == 1:
                 pdf.set_fill_color(20, 25, 35)
@@ -114,9 +105,40 @@ def generar_pdf_reporte_lr(titulo_reporte, subtitulo, df_tabla, texto_ia=""):
                 pdf.set_fill_color(26, 32, 44)
             pdf.set_text_color(235, 240, 248)
             for c in cols:
-                pdf.cell(ancho_col, 7, limpiar_txt(str(fila[c])[:28]), border=1, align="C", fill=True)
+                pdf.cell(ancho_col, 6.5, limpiar_txt(str(fila[c])[:30]), border=1, align="C", fill=True)
             pdf.ln()
-        pdf.ln(5)
+        pdf.ln(4)
+
+    pdf = PDFReporteLR(orientation="L", unit="mm", format="A4")
+    pdf.set_margins(left=12, top=31, right=12)
+    pdf.set_auto_page_break(auto=True, margin=14)
+    pdf.add_page()
+
+    ANCHO_UTIL = 273.0
+
+    # Título principal del reporte
+    pdf.set_x(12)
+    pdf.set_text_color(255, 255, 255)
+    pdf.set_font("Helvetica", "B", 13.5)
+    pdf.multi_cell(ANCHO_UTIL, 7.5, limpiar_txt(titulo_reporte))
+
+    pdf.set_x(12)
+    pdf.set_font("Helvetica", "", 9.5)
+    pdf.set_text_color(155, 170, 190)
+    pdf.multi_cell(ANCHO_UTIL, 5.5, limpiar_txt(subtitulo))
+    pdf.ln(3)
+
+    # Separar por boletos si existe la columna "Boleto"
+    if df_tabla is not None and not df_tabla.empty:
+        if "Boleto" in df_tabla.columns:
+            grupos = df_tabla.groupby("Boleto", sort=False)
+            for i, (nombre_boleto, df_grupo) in enumerate(grupos):
+                # Ocultamos la columna redundante "Boleto" dentro de cada tabla individual
+                df_limpio = df_grupo.drop(columns=["Boleto"])
+                color_acento = (56, 189, 248) if i == 0 else (212, 175, 55)
+                dibujar_tabla(df_limpio, titulo_bloque=str(nombre_boleto).upper(), color_borde=color_acento)
+        else:
+            dibujar_tabla(df_tabla)
 
     # Renderizado estructurado del resultado de la IA
     if texto_ia:
@@ -124,9 +146,9 @@ def generar_pdf_reporte_lr(titulo_reporte, subtitulo, df_tabla, texto_ia=""):
         pdf.set_fill_color(24, 33, 48)
         pdf.set_draw_color(56, 189, 248)
         pdf.set_text_color(56, 189, 248)
-        pdf.set_font("Helvetica", "B", 11)
-        pdf.cell(ANCHO_UTIL, 8, limpiar_txt("  AUDITORÍA CUANTITATIVA & ANÁLISIS DETALLADO (IA)"), border="L", ln=True, fill=True)
-        pdf.ln(3)
+        pdf.set_font("Helvetica", "B", 10.5)
+        pdf.cell(ANCHO_UTIL, 7.5, limpiar_txt("  AUDITORÍA CUANTITATIVA & ANÁLISIS DETALLADO (IA)"), border="L", ln=True, fill=True)
+        pdf.ln(2.5)
 
         lineas = str(texto_ia).split("\n")
         for linea in lineas:
@@ -134,39 +156,38 @@ def generar_pdf_reporte_lr(titulo_reporte, subtitulo, df_tabla, texto_ia=""):
             pdf.set_x(12)
 
             if not linea_strip:
-                pdf.ln(2)
+                pdf.ln(1.5)
                 continue
 
-            # Ignorar separadores markdown (---, ===, etc.)
             if re.match(r"^[-*_]{3,}$", linea_strip):
                 y_actual = pdf.get_y()
                 pdf.set_draw_color(45, 55, 72)
                 pdf.line(12, y_actual + 1, 285, y_actual + 1)
-                pdf.ln(3)
+                pdf.ln(2.5)
                 continue
 
-            # Ignorar líneas de tablas markdown (| col1 | col2 |) para evitar desbordes
             if linea_strip.startswith("|") and linea_strip.endswith("|"):
                 if re.match(r"^\|[\s\-:|]+\|$", linea_strip):
                     continue
-                celdas = [limpiar_txt(c.replace("**", "")) for c in linea_strip.strip("|").split("|")]
+                celdas = [limpiar_txt(c) for c in linea_strip.strip("|").split("|")]
                 texto_fila = "  |  ".join(celdas)
                 pdf.set_text_color(200, 215, 235)
                 pdf.set_font("Helvetica", "B", 8.5)
-                pdf.multi_cell(ANCHO_UTIL, 5.5, texto_fila)
+                pdf.multi_cell(ANCHO_UTIL, 4.8, texto_fila)
                 continue
 
-            # Títulos principales (### o ## o líneas numeradas en negrita)
+            # Títulos principales
             if linea_strip.startswith("##") or re.match(r"^\*\*?\d+\.", linea_strip):
-                texto_titulo = linea_strip.replace("#", "").replace("**", "").strip()
-                if not texto_titulo:
+                texto_titulo = linea_strip.replace("#", "").strip()
+                texto_limpio = limpiar_txt(texto_titulo)
+                if not texto_limpio:
                     continue
-                pdf.ln(2)
+                pdf.ln(1.5)
                 pdf.set_x(12)
                 pdf.set_fill_color(22, 30, 46)
                 pdf.set_text_color(96, 165, 250)
-                pdf.set_font("Helvetica", "B", 10.5)
-                pdf.multi_cell(ANCHO_UTIL, 6.5, limpiar_txt(texto_titulo), fill=True)
+                pdf.set_font("Helvetica", "B", 10)
+                pdf.multi_cell(ANCHO_UTIL, 6, texto_limpio, fill=True)
                 pdf.ln(1)
 
             # Viñetas (* o -)
@@ -177,29 +198,28 @@ def generar_pdf_reporte_lr(titulo_reporte, subtitulo, df_tabla, texto_ia=""):
                 match_clave = re.match(r"^\*\*(.+?)\*\*(.*)", contenido)
                 if match_clave:
                     clave = limpiar_txt("  - " + match_clave.group(1))
-                    valor = limpiar_txt(match_clave.group(2).replace("**", ""))
+                    valor = limpiar_txt(match_clave.group(2))
                     pdf.set_text_color(212, 175, 55)
-                    pdf.set_font("Helvetica", "B", 9)
-                    pdf.write(5.5, clave + " ")
+                    pdf.set_font("Helvetica", "B", 8.8)
+                    pdf.write(4.8, clave + " ")
                     pdf.set_text_color(225, 232, 240)
-                    pdf.set_font("Helvetica", "", 9)
-                    # Usamos write + ln en lugar de multi_cell después de write para evitar colisión de margen
-                    pdf.write(5.5, valor)
-                    pdf.ln(6)
+                    pdf.set_font("Helvetica", "", 8.8)
+                    pdf.write(4.8, valor)
+                    pdf.ln(5.2)
                 else:
-                    texto_limpio = limpiar_txt("  - " + contenido.replace("**", ""))
+                    texto_limpio = limpiar_txt("  - " + contenido)
                     if texto_limpio:
                         pdf.set_text_color(225, 232, 240)
-                        pdf.set_font("Helvetica", "", 9)
-                        pdf.multi_cell(ANCHO_UTIL, 5.5, texto_limpio)
+                        pdf.set_font("Helvetica", "", 8.8)
+                        pdf.multi_cell(ANCHO_UTIL, 4.8, texto_limpio)
 
             # Párrafos normales
             else:
-                texto_limpio = limpiar_txt(linea_strip.replace("**", ""))
+                texto_limpio = limpiar_txt(linea_strip)
                 if texto_limpio:
                     pdf.set_text_color(215, 222, 232)
-                    pdf.set_font("Helvetica", "", 9)
-                    pdf.multi_cell(ANCHO_UTIL, 5.5, texto_limpio)
+                    pdf.set_font("Helvetica", "", 8.8)
+                    pdf.multi_cell(ANCHO_UTIL, 4.8, texto_limpio)
 
     return bytes(pdf.output())
 

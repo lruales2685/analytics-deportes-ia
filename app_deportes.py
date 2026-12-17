@@ -10,6 +10,78 @@ import os
 clave_gemini = st.secrets.get("GEMINI_API_KEY", os.environ.get("GEMINI_API_KEY", ""))
 cliente_ia = genai.Client(api_key=clave_gemini)
 
+def generar_pdf_reporte_lr(titulo_reporte, subtitulo, df_tabla, texto_ia=""):
+    from fpdf import FPDF
+    import datetime
+
+    def limpiar_txt(t):
+        return str(t).encode("latin-1", "replace").decode("latin-1")
+
+    pdf = FPDF(orientation="L", unit="mm", format="A4")
+    pdf.add_page()
+
+    # Encabezado corporativo LR Sports Analytics
+    pdf.set_fill_color(18, 22, 31)
+    pdf.rect(0, 0, 297, 28, "F")
+    pdf.set_text_color(212, 175, 55)
+    pdf.set_font("Helvetica", "B", 16)
+    pdf.set_xy(12, 6)
+    pdf.cell(0, 8, limpiar_txt("LR SPORTS ANALYTICS"), ln=True)
+
+    pdf.set_text_color(220, 220, 220)
+    pdf.set_font("Helvetica", "I", 9)
+    pdf.set_x(12)
+    pdf.cell(0, 5, limpiar_txt("Inversión inteligente - Gestión Profesional de tu capital"), ln=True)
+
+    fecha_ec = (datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=-5)))).strftime("%Y-%m-%d %H:%M (ECT)")
+    pdf.set_xy(200, 8)
+    pdf.set_font("Helvetica", "", 9)
+    pdf.cell(85, 6, limpiar_txt(f"Generado: {fecha_ec}"), align="R")
+
+    # Título del reporte
+    pdf.set_y(34)
+    pdf.set_text_color(20, 25, 35)
+    pdf.set_font("Helvetica", "B", 13)
+    pdf.cell(0, 8, limpiar_txt(titulo_reporte), ln=True)
+    pdf.set_font("Helvetica", "", 10)
+    pdf.set_text_color(90, 95, 105)
+    pdf.cell(0, 6, limpiar_txt(subtitulo), ln=True)
+    pdf.ln(3)
+
+    # Tabla de resultados
+    if df_tabla is not None and not df_tabla.empty:
+        cols = list(df_tabla.columns)
+        ancho_total = 273.0
+        ancho_col = ancho_total / max(1, len(cols))
+
+        pdf.set_fill_color(28, 35, 48)
+        pdf.set_text_color(212, 175, 55)
+        pdf.set_font("Helvetica", "B", 8)
+        for c in cols:
+            pdf.cell(ancho_col, 8, limpiar_txt(str(c)[:22]), border=1, align="C", fill=True)
+        pdf.ln()
+
+        pdf.set_font("Helvetica", "", 8)
+        for idx, fila in df_tabla.iterrows():
+            fill = idx % 2 == 1
+            pdf.set_fill_color(245, 247, 250) if fill else pdf.set_fill_color(255, 255, 255)
+            pdf.set_text_color(25, 30, 40)
+            for c in cols:
+                pdf.cell(ancho_col, 7, limpiar_txt(str(fila[c])[:28]), border=1, align="C", fill=True)
+            pdf.ln()
+
+    # Diagnóstico IA
+    if texto_ia:
+        pdf.ln(5)
+        pdf.set_text_color(18, 22, 31)
+        pdf.set_font("Helvetica", "B", 11)
+        pdf.cell(0, 7, limpiar_txt("Auditoría Cuantitativa & Gestión de Capital (IA):"), ln=True)
+        pdf.set_font("Helvetica", "", 9)
+        pdf.set_text_color(45, 50, 60)
+        pdf.multi_cell(0, 5, limpiar_txt(texto_ia))
+
+    return bytes(pdf.output())
+
 # --- BLOQUEO DE ACCESO PRIVADO ---
 if "acceso_autorizado" not in st.session_state:
     st.session_state["acceso_autorizado"] = False
@@ -1751,6 +1823,20 @@ with tab_vivo:
                         if st.session_state.get("nba_scan_ia"):
                             st.markdown("#### 🤖 Análisis Cuantitativo con IA — Mejores Opciones de Jugadores")
                             st.info(st.session_state["nba_scan_ia"])
+                        
+                            pdf_bytes_scan = generar_pdf_reporte_lr(
+                                f"Escáner Estadístico NBA: {partido_scan_sel}",
+                                f"Oportunidades ordenadas por Probabilidad Ponderada y Piso (8/10) | Total líneas: {len(df_mostrar_nba)}",
+                                df_mostrar_nba.head(15),
+                                st.session_state.get("nba_scan_ia", "")
+                            )
+                            st.download_button(
+                                label="📄 Descargar Reporte del Partido en PDF",
+                                data=pdf_bytes_scan,
+                                file_name=f"LR_Analytics_NBA_{partido_scan_sel.replace(' ', '_')}.pdf",
+                                mime="application/pdf",
+                                key=f"pdf_scan_{partido_scan_sel}"
+                            )
 
 with tab_parlay:
     import requests
@@ -2108,8 +2194,26 @@ with tab_parlay:
                     f"2) Diagnóstico de las {len(df_boleto_100)} patas del Boleto 2 (Cuota {cuota_acum_100:.2f}) y por qué su consistencia promedio (~{df_boleto_100['Prob. Individual (%)'].mean():.0f}%) las convierte en las mejores opciones de alto multiplicador sin depender de 15 selecciones, "
                     f"3) Estrategia recomendada de gestión de capital."
                 )
-                st.info(consultar_ia_segura(prompt_parlay))
+                resp_ia_parlay = consultar_ia_segura(prompt_parlay)
+                st.info(resp_ia_parlay)
 
+                df_pdf_boletos = pd.concat([
+                    df_elite.assign(Boleto=f"Boleto 1 (Cuota {cuota_segura:.2f})"),
+                    df_boleto_100.assign(Boleto=f"Boleto 2 (Cuota {cuota_acum_100:.2f})")
+                ], ignore_index=True).drop(columns=["Piso / Respaldo"], errors="ignore")
 
+                pdf_bytes_parlay = generar_pdf_reporte_lr(
+                    f"Boletos Combinados IA - {dep_parlay}",
+                    f"Boleto 1 Alta Seguridad: {cuota_segura:.2f} | Boleto 2 Selectivo: {cuota_acum_100:.2f}",
+                    df_pdf_boletos,
+                    resp_ia_parlay
+                )
+                st.download_button(
+                    label="📄 Descargar Ambos Boletos y Auditoría IA en PDF",
+                    data=pdf_bytes_parlay,
+                    file_name="LR_Analytics_Combinadas_IA.pdf",
+                    mime="application/pdf",
+                    key="pdf_combinadas_ia"
+                )
 
 

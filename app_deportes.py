@@ -29,7 +29,7 @@ def generar_pdf_reporte_lr(titulo_reporte, subtitulo, df_tabla, texto_ia=""):
 
     class PDFReporteLR(FPDF):
         def header(self):
-            # Fondo oscuro en toda la página (estilo tablero Streamlit)
+            # Fondo oscuro en toda la página
             self.set_fill_color(14, 17, 23)
             self.rect(0, 0, 297, 210, "F")
 
@@ -39,7 +39,6 @@ def generar_pdf_reporte_lr(titulo_reporte, subtitulo, df_tabla, texto_ia=""):
             self.set_draw_color(212, 175, 55)
             self.line(0, 26, 297, 26)
 
-            # Logo si existe en la carpeta
             x_inicio = 12
             if os.path.exists("logo_lr.png.jpeg"):
                 try:
@@ -64,34 +63,40 @@ def generar_pdf_reporte_lr(titulo_reporte, subtitulo, df_tabla, texto_ia=""):
             self.set_text_color(160, 175, 195)
             self.cell(85, 6, limpiar_txt(f"Generado: {fecha_ec}"), align="R")
 
-            self.set_y(32)
+            self.set_xy(12, 32)
 
         def footer(self):
             self.set_y(-12)
+            self.set_x(12)
             self.set_font("Helvetica", "I", 8)
             self.set_text_color(120, 130, 145)
-            self.cell(0, 8, limpiar_txt(f"LR Sports Analytics | Documento Confidencial - Página {self.page_no()}"), align="C")
+            self.cell(273, 8, limpiar_txt(f"LR Sports Analytics | Documento Confidencial - Página {self.page_no()}"), align="C")
 
     pdf = PDFReporteLR(orientation="L", unit="mm", format="A4")
-    pdf.set_auto_page_break(auto=True, margin=15)
+    pdf.set_margins(left=12, top=32, right=12)
+    pdf.set_auto_page_break(auto=True, margin=16)
     pdf.add_page()
 
+    ANCHO_UTIL = 273.0  # 297mm A4 horizontal - 24mm de márgenes
+
     # Título principal del reporte
+    pdf.set_x(12)
     pdf.set_text_color(255, 255, 255)
     pdf.set_font("Helvetica", "B", 14)
-    pdf.cell(0, 8, limpiar_txt(titulo_reporte), ln=True)
+    pdf.multi_cell(ANCHO_UTIL, 8, limpiar_txt(titulo_reporte))
 
+    pdf.set_x(12)
     pdf.set_font("Helvetica", "", 10)
     pdf.set_text_color(155, 170, 190)
-    pdf.cell(0, 6, limpiar_txt(subtitulo), ln=True)
+    pdf.multi_cell(ANCHO_UTIL, 6, limpiar_txt(subtitulo))
     pdf.ln(4)
 
-    # Tabla de resultados (corregida la sangría para mostrar TODAS las filas)
+    # Tabla de resultados
     if df_tabla is not None and not df_tabla.empty:
         cols = list(df_tabla.columns)
-        ancho_total = 273.0
-        ancho_col = ancho_total / max(1, len(cols))
+        ancho_col = ANCHO_UTIL / max(1, len(cols))
 
+        pdf.set_x(12)
         pdf.set_fill_color(28, 37, 54)
         pdf.set_text_color(212, 175, 55)
         pdf.set_draw_color(55, 65, 85)
@@ -102,6 +107,7 @@ def generar_pdf_reporte_lr(titulo_reporte, subtitulo, df_tabla, texto_ia=""):
 
         pdf.set_font("Helvetica", "", 8)
         for idx, (_, fila) in enumerate(df_tabla.iterrows()):
+            pdf.set_x(12)
             if idx % 2 == 1:
                 pdf.set_fill_color(20, 25, 35)
             else:
@@ -112,65 +118,88 @@ def generar_pdf_reporte_lr(titulo_reporte, subtitulo, df_tabla, texto_ia=""):
             pdf.ln()
         pdf.ln(5)
 
-    # Renderizado estructurado del resultado de la IA (igual que en pantalla)
+    # Renderizado estructurado del resultado de la IA
     if texto_ia:
-        # Encabezado de sección
+        pdf.set_x(12)
         pdf.set_fill_color(24, 33, 48)
         pdf.set_draw_color(56, 189, 248)
         pdf.set_text_color(56, 189, 248)
         pdf.set_font("Helvetica", "B", 11)
-        pdf.cell(0, 8, limpiar_txt("  AUDITORÍA CUANTITATIVA & ANÁLISIS DETALLADO (IA)"), border="L", ln=True, fill=True)
+        pdf.cell(ANCHO_UTIL, 8, limpiar_txt("  AUDITORÍA CUANTITATIVA & ANÁLISIS DETALLADO (IA)"), border="L", ln=True, fill=True)
         pdf.ln(3)
 
         lineas = str(texto_ia).split("\n")
         for linea in lineas:
             linea_strip = linea.strip()
+            pdf.set_x(12)
+
             if not linea_strip:
                 pdf.ln(2)
                 continue
 
-            # Ignorar separadores markdown '---' y dibujar línea sutil
-            if linea_strip in ["---", "***", "___"]:
+            # Ignorar separadores markdown (---, ===, etc.)
+            if re.match(r"^[-*_]{3,}$", linea_strip):
                 y_actual = pdf.get_y()
                 pdf.set_draw_color(45, 55, 72)
                 pdf.line(12, y_actual + 1, 285, y_actual + 1)
                 pdf.ln(3)
                 continue
 
+            # Ignorar líneas de tablas markdown (| col1 | col2 |) para evitar desbordes
+            if linea_strip.startswith("|") and linea_strip.endswith("|"):
+                if re.match(r"^\|[\s\-:|]+\|$", linea_strip):
+                    continue
+                celdas = [limpiar_txt(c.replace("**", "")) for c in linea_strip.strip("|").split("|")]
+                texto_fila = "  |  ".join(celdas)
+                pdf.set_text_color(200, 215, 235)
+                pdf.set_font("Helvetica", "B", 8.5)
+                pdf.multi_cell(ANCHO_UTIL, 5.5, texto_fila)
+                continue
+
             # Títulos principales (### o ## o líneas numeradas en negrita)
             if linea_strip.startswith("##") or re.match(r"^\*\*?\d+\.", linea_strip):
                 texto_titulo = linea_strip.replace("#", "").replace("**", "").strip()
+                if not texto_titulo:
+                    continue
                 pdf.ln(2)
+                pdf.set_x(12)
                 pdf.set_fill_color(22, 30, 46)
-                pdf.set_text_color(96, 165, 250)  # Azul cian igual a la captura
+                pdf.set_text_color(96, 165, 250)
                 pdf.set_font("Helvetica", "B", 10.5)
-                pdf.multi_cell(0, 6.5, limpiar_txt(texto_titulo), fill=True)
+                pdf.multi_cell(ANCHO_UTIL, 6.5, limpiar_txt(texto_titulo), fill=True)
                 pdf.ln(1)
 
             # Viñetas (* o -)
             elif linea_strip.startswith("* ") or linea_strip.startswith("- "):
                 contenido = linea_strip[2:].strip()
-                # Si la viñeta tiene formato "**Clave:** Valor"
+                if not contenido:
+                    continue
                 match_clave = re.match(r"^\*\*(.+?)\*\*(.*)", contenido)
                 if match_clave:
-                    clave = limpiar_txt("  • " + match_clave.group(1))
+                    clave = limpiar_txt("  - " + match_clave.group(1))
                     valor = limpiar_txt(match_clave.group(2).replace("**", ""))
-                    pdf.set_text_color(212, 175, 55)  # Dorado para el concepto clave
+                    pdf.set_text_color(212, 175, 55)
                     pdf.set_font("Helvetica", "B", 9)
                     pdf.write(5.5, clave + " ")
                     pdf.set_text_color(225, 232, 240)
                     pdf.set_font("Helvetica", "", 9)
-                    pdf.multi_cell(0, 5.5, valor)
+                    # Usamos write + ln en lugar de multi_cell después de write para evitar colisión de margen
+                    pdf.write(5.5, valor)
+                    pdf.ln(6)
                 else:
-                    pdf.set_text_color(225, 232, 240)
-                    pdf.set_font("Helvetica", "", 9)
-                    pdf.multi_cell(0, 5.5, limpiar_txt("  • " + contenido.replace("**", "")))
+                    texto_limpio = limpiar_txt("  - " + contenido.replace("**", ""))
+                    if texto_limpio:
+                        pdf.set_text_color(225, 232, 240)
+                        pdf.set_font("Helvetica", "", 9)
+                        pdf.multi_cell(ANCHO_UTIL, 5.5, texto_limpio)
 
             # Párrafos normales
             else:
-                pdf.set_text_color(215, 222, 232)
-                pdf.set_font("Helvetica", "", 9)
-                pdf.multi_cell(0, 5.5, limpiar_txt(linea_strip.replace("**", "")))
+                texto_limpio = limpiar_txt(linea_strip.replace("**", ""))
+                if texto_limpio:
+                    pdf.set_text_color(215, 222, 232)
+                    pdf.set_font("Helvetica", "", 9)
+                    pdf.multi_cell(ANCHO_UTIL, 5.5, texto_limpio)
 
     return bytes(pdf.output())
 

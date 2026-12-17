@@ -90,7 +90,7 @@ def obtener_cuotas_vivo(deporte_codigo, api_key):
 @st.cache_data(ttl=3600)
 def obtener_props_evento_cache(ev_id, mercado_codigo, api_key):
     dom_odds = "api." + "the-odds-api.com"
-    mkts_todos = "player_points,player_rebounds,player_assists,player_threes,player_rebounds_alternate,player_assists_alternate,player_threes_alternate"
+    mkts_todos = "player_points,player_rebounds,player_assists,player_threes"
     try:
         resp_p = requests.get(
             f"https://{dom_odds}/v4/sports/basketball_nba/events/{ev_id}/odds",
@@ -1890,14 +1890,19 @@ with tab_parlay:
                             else:
                                 if piso_8 < 4:
                                     continue
+                            j_norm_clean = ''.join(c for c in unicodedata.normalize('NFD', j_nom) if unicodedata.category(c) != 'Mn').lower().replace(".", "").strip()
+                            info_v = mapa_props_hoy.get((j_norm_clean, m_api)) or mapa_props_hoy.get((j_nom.lower(), m_api))
                             if info_v:
                                 lin, cuo, casa = info_v
                             else:
                                 prom_10 = u10.mean()
                                 if prom_10 < 5.0:
                                     continue
-                            lin = round(prom_10 * 2) / 2 - 0.5
-                            cuo, casa = 1.90, "Línea Estándar NBA"
+                                lin = round(prom_10 * 2) / 2 - 0.5
+                                # Si no hay cuota publicada aún, estimamos cuota de mercado realista según consistencia
+                                p_base = ((df_g[col_c].head(5) > lin).mean() * 0.5) + ((u10 > lin).mean() * 0.5)
+                                cuo = round(min(2.15, max(1.68, 1.0 / max(0.46, min(0.60, p_base)))), 2)
+                                casa = "Mercado Proyectado"
 
                             prob_p = ((df_g[col_c].head(5) > lin).mean() * 50) + ((u10 > lin).mean() * 30) + ((df_g[col_c] > lin).mean() * 20)
                             if prob_p >= 60.0 and cuo >= 1.25:

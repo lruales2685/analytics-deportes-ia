@@ -15,7 +15,8 @@ def generar_pdf_reporte_lr(titulo_reporte, subtitulo, df_tabla, texto_ia=""):
     import datetime
 
     def limpiar_txt(t):
-        return str(t).encode("latin-1", "replace").decode("latin-1")
+        txt = str(t).replace("—", "-").replace("–", "-").replace("🏀", "").replace("⚽", "").replace("🎾", "").replace("🚀", "").replace("🛡️", "").replace("≥", ">=").replace("≤", "<=").replace("**", "").replace("### ", "").replace("## ", "")
+        return txt.encode("latin-1", "replace").decode("latin-1").strip()
 
     pdf = FPDF(orientation="L", unit="mm", format="A4")
     pdf.add_page()
@@ -64,7 +65,10 @@ def generar_pdf_reporte_lr(titulo_reporte, subtitulo, df_tabla, texto_ia=""):
         pdf.set_font("Helvetica", "", 8)
         for idx, fila in df_tabla.iterrows():
             fill = idx % 2 == 1
-            pdf.set_fill_color(245, 247, 250) if fill else pdf.set_fill_color(255, 255, 255)
+        if fill:
+            pdf.set_fill_color(245, 247, 250)
+        else:
+            pdf.set_fill_color(255, 255, 255)
             pdf.set_text_color(25, 30, 40)
             for c in cols:
                 pdf.cell(ancho_col, 7, limpiar_txt(str(fila[c])[:28]), border=1, align="C", fill=True)
@@ -2144,7 +2148,7 @@ with tab_parlay:
             st.markdown("---")
 
             # BOLETO 2: COMBINADA SELECTIVA IA CUOTA 200+ (LIBRE HASTA MÁXIMO 12 PATAS, SIN PISO)
-            df_cand_b2 = df_cand_all[(df_cand_all["Cuota"] >= 1.65) & (df_cand_all["Prob. Individual (%)"] >= 65.0)].copy()
+            df_cand_b2 = df_cand_all.sort_values(by=["Prob. Individual (%)", "Cuota"], ascending=[False, False]).reset_index(drop=True)
             if len(df_cand_b2) < 10:
                 df_cand_b2 = df_cand_all[df_cand_all["Cuota"] >= 1.45].copy()
             if len(df_cand_b2) < 10:

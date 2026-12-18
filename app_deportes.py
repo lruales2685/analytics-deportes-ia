@@ -423,6 +423,7 @@ def consultar_ia_segura(prompt):
     return "⚠️ Los servidores gratuitos de IA están saturados en este segundo. Tus tablas y cálculos estadísticos ya están listos arriba; intenta el resumen de IA en unos segundos."
 
 ODDS_API_KEY = "52cc47e78d8f68163f8d39ff3ada008d"
+
 @st.cache_data(ttl=1800)
 def obtener_cuotas_vivo(deporte_key, api_key, mercados="h2h,totals"):
     import requests
@@ -434,82 +435,71 @@ def obtener_cuotas_vivo(deporte_key, api_key, mercados="h2h,totals"):
         "markets": mercados,
         "oddsFormat": "decimal"
     }
-    resp = requests.get(url, params=parametros, timeout=15)
-    resp.raise_for_status()
-    restantes = resp.headers.get("x-requests-remaining", "?")
-    return resp.json(), restantes
+    try:
+        resp = requests.get(url, params=parametros, timeout=15)
+        if resp.status_code == 200:
+            return resp.json(), resp.headers.get("x-requests-remaining", "?")
+        return [], f"Error HTTP {resp.status_code}"
+    except Exception as e:
+        return [], str(e)
+
+def obtener_props_evento_cache(event_id, mercado_codigo, api_key):
+    return obtener_todos_props_evento_cache(event_id, api_key)
+
 @st.cache_data(ttl=1800)
-def obtener_props_nba_evento(event_id, api_key):
+def obtener_todos_props_evento_cache(event_id, api_key):
     import requests
-    dominio_odds = "api." + "the-odds-api.com"
-    url = f"https://{dominio_odds}/v4/sports/basketball_nba/events/{event_id}/odds"
-    parametros = {
+    dom_odds = "api." + "the-odds-api.com"
+    url = f"https://{dom_odds}/v4/sports/basketball_nba/events/{event_id}/odds"
+    mercados_todos = (
+        "player_points,player_rebounds,player_assists,player_threes,"
+        "player_points_rebounds_assists,player_points_rebounds,player_steals"
+    )
+    params = {
         "apiKey": api_key,
-        "regions": "us",
-        "markets": "player_points,player_rebounds,player_assists,player_threes",
+        "regions": "us,eu",
+        "markets": mercados_todos,
         "oddsFormat": "decimal"
     }
-    resp = requests.get(url, params=parametros, timeout=15)
-    resp.raise_for_status()
-    return resp.json(), resp.headers.get("x-requests-remaining", "?")
-
-@st.cache_data(ttl=3600)
-def obtener_cuotas_vivo(deporte_codigo, api_key):
-    clave_limpia = str(api_key).strip().strip('"').strip("'")
-    if not clave_limpia:
-        return [], "Sin clave API"
-    dom_odds = "api." + "the-odds-api.com"
     try:
-        r = requests.get(
-            f"https://{dom_odds}/v4/sports/{deporte_codigo}/odds/",
-            params={"apiKey": clave_limpia, "regions": "eu", "markets": "h2h", "oddsFormat": "decimal"},
-            timeout=10
-        )
-        restantes = r.headers.get("x-requests-remaining", "?")
+        r = requests.get(url, params=params, timeout=12)
         if r.status_code == 200:
-            return r.json(), f"OK (Créditos restantes: {restantes})"
-        return [], f"Error API {r.status_code} (Verifica ODDS_API_KEY)"
-    except Exception as e:
-        return [], f"Error de red: {e}"
-
-@st.cache_data(ttl=3600)
-def obtener_props_evento_cache(ev_id, mercado_codigo, api_key):
-    dom_odds = "api." + "the-odds-api.com"
-    mkts_todos = "player_points,player_rebounds,player_assists,player_threes"
-    try:
-        resp_p = requests.get(
-            f"https://{dom_odds}/v4/sports/basketball_nba/events/{ev_id}/odds",
-            params={"apiKey": api_key, "regions": "us", "markets": mkts_todos, "oddsFormat": "decimal"},
-            timeout=8
-        )
-        if resp_p.status_code == 200:
-            return resp_p.json()
+            return r.json()
     except Exception:
         pass
     return {}
 
-@st.cache_data(ttl=3600)
-def buscar_linea_real_jugador(nombre_jugador, mercado_codigo):
+
+@st.cache_data(ttl=1800)
+def buscar_linea_real_jugador(nombre_jugador, mercado_codigo, equipo_jugador=""):
     import unicodedata
     api_key = str(st.secrets.get("ODDS_API_KEY", "")).strip().strip('"').strip("'")
     if not api_key or not mercado_codigo:
         return None, None, "Sin clave API", None
 
     def norm(t):
-        return ''.join(c for c in unicodedata.normalize('NFD', str(t)) if unicodedata.category(c) != 'Mn').lower().strip()
+        return ''.join(c for c in unicodedata.normalize('NFD', str(t)) if unicodedata.category(c) != 'Mn').lower().replace(".", "").strip()
 
     nombre_objetivo = norm(nombre_jugador)
-    apellido_obj = nombre_objetivo.split()[-1] if nombre_objetivo else ""
-    dom_odds = "api." + "the-odds-api.com"
+    partes_nom = nombre_objetivo.split()
+    apellido_obj = partes_nom[-1] if partes_nom else ""
+    eq_norm = norm(equipo_jugador)
+    palabra_eq = eq_norm.split()[-1] if eq_norm else ""
 
     try:
         eventos, estado = obtener_cuotas_vivo("basketball_nba", api_key)
         if not isinstance(eventos, list) or not eventos:
             return None, None, estado, None
 
-        for ev in eventos:
+        # Priorizamos el partido del equipo del jugador para no gastar peticiones innecesarias
+        eventos_ordenados = sorted(
+            eventos,
+            key=lambda e: 0 if (palabra_eq and len(palabra_eq) > 3 and (palabra_eq in norm(e.get("home_team", "")) or palabra_eq in norm(e.get("away_team", "")))) else 1
+        )
+
+        for ev in eventos_ordenados:
             partido_txt = f"{ev.get('away_team', '')} @ {ev.get('home_team', '')}"
-            datos_p = obtener_props_evento_cache(ev["id"], mercado_codigo, api_key)        
+            datos_p = obtener_todos_props_evento_cache(ev["id"], api_key)
             for bm in datos_p.get("bookmakers", []):
                 for m in bm.get("markets", []):
                     if m.get("key") in (mercado_codigo, f"{mercado_codigo}_alternate"):
@@ -528,7 +518,6 @@ def buscar_linea_real_jugador(nombre_jugador, mercado_codigo):
     except Exception:
         pass
     return None, None, "Sin prop abierto hoy para este jugador", None
-
 
 col_logo, col_titulo = st.columns([1, 6], gap="small")
 with col_logo:

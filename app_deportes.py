@@ -446,31 +446,46 @@ def obtener_cuotas_vivo(deporte_key, api_key, mercados="h2h,totals"):
 def obtener_props_evento_cache(event_id, mercado_codigo, api_key):
     return obtener_todos_props_evento_cache(event_id, api_key)
 
-@st.cache_data(ttl=1800)
-def obtener_todos_props_evento_cache(event_id, api_key):
+@st.cache_data(ttl=900)
+def _fetch_props_raw(event_id, markets_str, api_key):
     import requests
     dom_odds = "api." + "the-odds-api.com"
     url = f"https://{dom_odds}/v4/sports/basketball_nba/events/{event_id}/odds"
-    mercados_todos = (
-        "player_points,player_rebounds,player_assists,player_threes,"
-        "player_points_rebounds_assists,player_points_rebounds,player_steals"
-    )
     params = {
         "apiKey": api_key,
         "regions": "us,eu",
-        "markets": mercados_todos,
+        "markets": markets_str,
         "oddsFormat": "decimal"
     }
     try:
         r = requests.get(url, params=params, timeout=12)
         if r.status_code == 200:
-            return r.json()
+            data = r.json()
+            if data and data.get("bookmakers"):
+                return data
     except Exception:
         pass
+    return None
+
+def obtener_todos_props_evento_cache(event_id, api_key, mercado_especifico=None):
+    # 1. Intenta descargar los 4 mercados principales juntos en 1 sola llamada
+    principales = "player_points,player_rebounds,player_assists,player_threes"
+    data = _fetch_props_raw(event_id, principales, api_key)
+    if data:
+        # Si pidieron un mercado extra (PRA, P+R, STL) y no estaba en los 4 principales, lo pide aparte
+        if mercado_especifico and mercado_especifico not in principales:
+            data_extra = _fetch_props_raw(event_id, mercado_especifico, api_key)
+            if data_extra:
+                return data_extra
+        return data
+
+    # 2. Respaldo: si la llamada conjunta falló, pide únicamente el mercado específico seleccionado
+    if mercado_especifico:
+        data_indiv = _fetch_props_raw(event_id, mercado_especifico, api_key)
+        if data_indiv:
+            return data_indiv
     return {}
 
-
-@st.cache_data(ttl=1800)
 def buscar_linea_real_jugador(nombre_jugador, mercado_codigo, equipo_jugador=""):
     import unicodedata
     api_key = str(st.secrets.get("ODDS_API_KEY", "")).strip().strip('"').strip("'")
@@ -499,7 +514,7 @@ def buscar_linea_real_jugador(nombre_jugador, mercado_codigo, equipo_jugador="")
 
         for ev in eventos_ordenados:
             partido_txt = f"{ev.get('away_team', '')} @ {ev.get('home_team', '')}"
-            datos_p = obtener_todos_props_evento_cache(ev["id"], api_key)
+            datos_p = obtener_todos_props_evento_cache(ev["id"], api_key, mercado_codigo)
             for bm in datos_p.get("bookmakers", []):
                 for m in bm.get("markets", []):
                     if m.get("key") in (mercado_codigo, f"{mercado_codigo}_alternate"):

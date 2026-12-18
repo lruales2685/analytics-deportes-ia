@@ -358,6 +358,43 @@ def calcular_prob_hibrida_tenis(prob_empirica_t, rank_j1, rank_j2, mercado_tenis
     cuota_justa = round(100.0 / prob_final, 2) if prob_final > 0 else 0.0
     return prob_final, cuota_justa
 
+ARCHIVO_BITACORA = "bitacora_lr_analytics.csv"
+
+def cargar_bitacora():
+    import os
+    import pandas as pd
+    cols = ["Fecha", "Deporte", "Evento", "Seleccion", "Cuota", "Prob_Modelo", "EV_Pct", "Stake_Kelly", "Estado", "Profit_U"]
+    if os.path.exists(ARCHIVO_BITACORA):
+        try:
+            df = pd.read_csv(ARCHIVO_BITACORA)
+            for c in cols:
+                if c not in df.columns:
+                    df[c] = "" if c in ["Fecha", "Deporte", "Evento", "Seleccion", "Estado"] else 0.0
+            return df[cols]
+        except Exception:
+            pass
+    return pd.DataFrame(columns=cols)
+
+def guardar_pick_bitacora(deporte, evento, seleccion, cuota, prob_modelo, ev_pct, stake_kelly):
+    import datetime
+    import pandas as pd
+    df_b = cargar_bitacora()
+    stake_usar = round(float(stake_kelly), 2) if float(stake_kelly) > 0 else 1.00
+    nueva_fila = pd.DataFrame([{
+        "Fecha": datetime.date.today().strftime("%Y-%m-%d"),
+        "Deporte": deporte,
+        "Evento": evento,
+        "Seleccion": seleccion,
+        "Cuota": round(float(cuota), 2),
+        "Prob_Modelo": round(float(prob_modelo), 1),
+        "EV_Pct": round(float(ev_pct), 1),
+        "Stake_Kelly": stake_usar,
+        "Estado": "Pendiente",
+        "Profit_U": 0.0
+    }])
+    df_b = pd.concat([nueva_fila, df_b], ignore_index=True)
+    df_b.to_csv(ARCHIVO_BITACORA, index=False)
+
 # --- BLOQUEO DE ACCESO PRIVADO ---
 if "acceso_autorizado" not in st.session_state:
     st.session_state["acceso_autorizado"] = False
@@ -500,12 +537,13 @@ with col_titulo:
     st.markdown("<h1 style='margin-bottom: 0; padding-top: 10px; color: #D4AF37;'>LR Sports Analytics</h1>", unsafe_allow_html=True)
     st.caption("Inversión inteligente - Gestión Profesional de tu capital")
 
-tab_nba, tab_futbol, tab_tenis, tab_vivo, tab_parlay = st.tabs([
+tab_nba, tab_futbol, tab_tenis, tab_vivo, tab_parlay, tab_bitacora = st.tabs([
     "🏀 NBA Jugadores",
     "⚽ Fútbol (+1.5 Goles 1ª Mitad)",
     "🎾 Tenis (2/3 Sets & Grand Slams)",
     "⚡ Cartelera & Cuotas en Vivo",
-    "🚀 Combinadas IA (Cuota 100+)"
+    "🚀 Combinadas IA (Cuota 100+)",
+    "📊 Bitácora & Backtesting"
 ])
 
 with tab_nba:
@@ -805,6 +843,17 @@ with tab_nba:
                         f"3. **Riesgos y Varianza a Vigilar**: 2 factores críticos (volatilidad, minutos o contexto del encuentro) que podrían afectar la proyección."
                     )
                     st.info(consultar_ia_segura(prompt_eval))
+            if st.button("💾 Registrar Pick NBA en Bitácora", key="save_bit_nba"):
+                guardar_pick_bitacora(
+                    "NBA",
+                    partido_hoy or equipo_jug,
+                    f"{seleccionado} Over {linea_eval} {mercado_sel}",
+                    cuota_casa or cuota_ponderada or 1.90,
+                    prob_ponderada,
+                    ev_nba,
+                    kelly_nba
+                )
+                st.success(f"Pick guardado en Bitácora: {seleccionado} Over {linea_eval} {mercado_sel}")
 
 with tab_futbol:
     import plotly.graph_objects as go
@@ -1208,6 +1257,18 @@ with tab_futbol:
                     )
                     st.info(consultar_ia_segura(prompt_ht))
 
+            if st.button("💾 Registrar Pick Fútbol en Bitácora", key="save_bit_futbol"):
+                guardar_pick_bitacora(
+                    "Fútbol",
+                    f"{eq_local_sel} vs {eq_visita_sel}",
+                    "Over 1.5 Goles 1ª Mitad",
+                    cuota_casa_final,
+                    prob_ponderada_ht,
+                    ev_ht,
+                    kelly_ht
+                )
+                st.success(f"Pick guardado en Bitácora: {eq_local_sel} vs {eq_visita_sel} (Over 1.5 HT)")
+
 with tab_tenis:
     import plotly.graph_objects as go
     import requests
@@ -1576,6 +1637,18 @@ with tab_tenis:
                         f"3. **Riesgos y Varianza**: 2 factores críticos (estado físico, historial H2H o volatilidad en sets) que podrían alterar la proyección."
                     )
                     st.info(consultar_ia_segura(prompt_t))
+
+            if st.button("💾 Registrar Pick Tenis en Bitácora", key="save_bit_tenis"):
+                guardar_pick_bitacora(
+                    "Tenis",
+                    f"{jug1_sel} vs {jug2_sel}",
+                    mercado_tenis,
+                    cuota_ten_final,
+                    prob_pond_t,
+                    ev_t,
+                    kelly_t
+                )
+                st.success(f"Pick guardado en Bitácora: {jug1_sel} vs {jug2_sel} ({mercado_tenis})")
 
 with tab_vivo:
     import plotly.graph_objects as go
@@ -2514,4 +2587,115 @@ with tab_parlay:
                     key="pdf_combinadas_ia"
                 )
 
+with tab_bitacora:
+    import plotly.graph_objects as go
+
+    st.subheader("📊 Bitácora de Auditoría & Backtesting (LR Sports Analytics)")
+    st.caption("Registra tus picks, actualiza resultados ('Ganada', 'Perdida', 'Nula') para recalcular el Yield y exporta tu historial a CSV/Excel.")
+
+    # Subir respaldo CSV previo (ideal para mantener persistencia en Streamlit Cloud)
+    with st.expander("📂 Importar / Restaurar Historial desde CSV", expanded=False):
+        archivo_subido = st.file_uploader("Selecciona tu archivo CSV de respaldo:", type=["csv"], key="upload_bitacora")
+        if archivo_subido is not None:
+            try:
+                df_imp = pd.read_csv(archivo_subido)
+                df_imp.to_csv(ARCHIVO_BITACORA, index=False)
+                st.success("Historial restaurado correctamente. Recargando métricas...")
+                st.rerun()
+            except Exception as e:
+                st.error(f"Error al leer el archivo CSV: {e}")
+
+    df_bit = cargar_bitacora()
+
+    if df_bit.empty:
+        st.info("Aún no tienes picks registrados en tu bitácora. Usa el botón '💾 Registrar Pick en Bitácora' desde NBA, Fútbol o Tenis para comenzar tu auditoría.")
+    else:
+        st.markdown("##### ✏️ Editor Interactivo de Resultados (Cambia 'Estado' y pulsa Guardar)")
+        df_editado = st.data_editor(
+            df_bit,
+            num_rows="dynamic",
+            use_container_width=True,
+            hide_index=True,
+            column_config={
+                "Estado": st.column_config.SelectboxColumn(
+                    "Estado",
+                    options=["Pendiente", "Ganada", "Perdida", "Nula"],
+                    required=True
+                ),
+                "Cuota": st.column_config.NumberColumn("Cuota", format="%.2f"),
+                "Prob_Modelo": st.column_config.NumberColumn("Prob. Modelo (%)", format="%.1f%%"),
+                "EV_Pct": st.column_config.NumberColumn("EV (%)", format="%+.1f%%"),
+                "Stake_Kelly": st.column_config.NumberColumn("Stake (U)", format="%.2f"),
+                "Profit_U": st.column_config.NumberColumn("Profit (U)", format="%+.2f", disabled=True)
+            },
+            key="editor_bitacora_lr"
+        )
+
+        if st.button("🔄 Guardar Cambios y Recalcular Rentabilidad", type="primary", key="btn_recalc_bitacora"):
+            for idx, fila in df_editado.iterrows():
+                est = str(fila["Estado"])
+                stk = float(fila["Stake_Kelly"]) if pd.notna(fila["Stake_Kelly"]) else 1.0
+                cuo = float(fila["Cuota"]) if pd.notna(fila["Cuota"]) else 1.0
+                if est == "Ganada":
+                    df_editado.at[idx, "Profit_U"] = round(stk * (cuo - 1.0), 2)
+                elif est == "Perdida":
+                    df_editado.at[idx, "Profit_U"] = round(-stk, 2)
+                else:
+                    df_editado.at[idx, "Profit_U"] = 0.0
+            df_editado.to_csv(ARCHIVO_BITACORA, index=False)
+            st.success("Bitácora actualizada y métricas recalculadas.")
+            st.rerun()
+
+        # Cálculo de KPIs de Backtesting sobre picks cerrados
+        df_cerrados = df_editado[df_editado["Estado"].isin(["Ganada", "Perdida"])].copy()
+        total_cerrados = len(df_cerrados)
+        ganadas = len(df_cerrados[df_cerrados["Estado"] == "Ganada"])
+        hit_rate = (ganadas / total_cerrados * 100.0) if total_cerrados > 0 else 0.0
+        unidades_jugadas = df_cerrados["Stake_Kelly"].sum() if total_cerrados > 0 else 0.0
+        profit_neto = df_cerrados["Profit_U"].sum() if total_cerrados > 0 else 0.0
+        yield_pct = (profit_neto / unidades_jugadas * 100.0) if unidades_jugadas > 0 else 0.0
+
+        k1, k2, k3, k4 = st.columns(4)
+        k1.metric("Picks Auditados", f"{total_cerrados}", delta=f"{len(df_editado)} totales en bitácora")
+        k2.metric("Tasa de Acierto (Hit Rate)", f"{hit_rate:.1f}%", delta=f"{ganadas} ganadas / {total_cerrados - ganadas} perdidas")
+        k3.metric("Beneficio Neto (Unidades)", f"{profit_neto:+.2f} U", delta=f"Arriesgado: {unidades_jugadas:.2f} U")
+        k4.metric("Yield / ROI Real", f"{yield_pct:+.1f}%", delta="Rentabilidad sobre capital", delta_color="normal" if yield_pct >= 0 else "inverse")
+
+        # Gráfico de Curva de Capital (Equity Curve)
+        if total_cerrados > 0:
+            df_curva = df_cerrados.iloc[::-1].reset_index(drop=True)
+            df_curva["Acumulado_U"] = df_curva["Profit_U"].cumsum()
+            df_curva["Operacion"] = [f"#{i+1} ({r['Deporte']})" for i, r in df_curva.iterrows()]
+
+            fig_eq = go.Figure()
+            fig_eq.add_trace(go.Scatter(
+                x=df_curva["Operacion"],
+                y=df_curva["Acumulado_U"],
+                mode="lines+markers",
+                line=dict(color="#D4AF37", width=3),
+                marker=dict(size=8, color=["#00E676" if v >= 0 else "#FF5252" for v in df_curva["Profit_U"]]),
+                fill="tozeroy",
+                fillcolor="rgba(212, 175, 55, 0.15)"
+            ))
+            fig_eq.add_hline(y=0, line_dash="dash", line_color="white", line_width=1)
+            fig_eq.update_layout(
+                title="📈 Curva de Crecimiento de Capital (Unidades Acumuladas)",
+                template="plotly_dark",
+                paper_bgcolor="rgba(0,0,0,0)",
+                plot_bgcolor="rgba(0,0,0,0)",
+                height=320,
+                margin=dict(l=10, r=10, t=40, b=30),
+                yaxis_title="Unidades (U)"
+            )
+            st.plotly_chart(fig_eq, use_container_width=True)
+
+        # Botón de descarga directa en CSV compatible con Excel
+        csv_export = df_editado.to_csv(index=False).encode("utf-8-sig")
+        st.download_button(
+            label="📥 Descargar Bitácora Completa en CSV / Excel",
+            data=csv_export,
+            file_name="LR_Sports_Analytics_Bitacora.csv",
+            mime="text/csv",
+            key="btn_descargar_bitacora_csv"
+        )
 

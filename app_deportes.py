@@ -305,6 +305,59 @@ def calcular_prob_poisson_ht(df_loc, df_vis, df_h2h, prob_empirica_ht):
 
     return prob_final, cuota_justa, round(lambda_partido, 2)
 
+def calcular_ev_y_kelly(prob_modelo_pct, cuota_casa, fraccion_kelly=0.25, tope_stake_pct=5.0):
+    if not cuota_casa or cuota_casa <= 1.0 or not prob_modelo_pct or prob_modelo_pct <= 0:
+        return 0.0, 0.0
+
+    p = float(prob_modelo_pct) / 100.0
+    q = 1.0 - p
+    b = float(cuota_casa) - 1.0  # Ganancia neta por unidad
+
+    # 1. Valor Esperado (Expected Value %)
+    ev_pct = ((p * float(cuota_casa)) - 1.0) * 100.0
+
+    # 2. Criterio de Kelly Fraccionado (Quarter Kelly)
+    if ev_pct <= 0:
+        stake_kelly_pct = 0.0
+    else:
+        kelly_completo = ((b * p) - q) / b
+        stake_kelly_pct = min(tope_stake_pct, max(0.0, kelly_completo * fraccion_kelly * 100.0))
+
+    return round(ev_pct, 1), round(stake_kelly_pct, 2)
+
+def calcular_prob_hibrida_tenis(prob_empirica_t, rank_j1, rank_j2, mercado_tenis):
+    import math
+
+    r1 = max(1, int(rank_j1)) if rank_j1 and str(rank_j1).isdigit() else 50
+    r2 = max(1, int(rank_j2)) if rank_j2 and str(rank_j2).isdigit() else 50
+
+    # Escala logarítmica de nivel ATP/WTA
+    fuerza_1 = 100.0 - 18.0 * math.log(r1)
+    fuerza_2 = 100.0 - 18.0 * math.log(r2)
+    diff_fuerza = fuerza_1 - fuerza_2
+
+    # Probabilidad logística de que Tenista 1 gane según ranking
+    prob_rank_j1 = 1.0 / (1.0 + math.exp(-0.08 * diff_fuerza))
+
+    if "Ganador: Tenista 1" in mercado_tenis:
+        prob_modelo_nivel = prob_rank_j1 * 100.0
+        prob_final = (0.65 * prob_empirica_t) + (0.35 * prob_modelo_nivel)
+    elif "Ganador: Tenista 2" in mercado_tenis:
+        prob_modelo_nivel = (1.0 - prob_rank_j1) * 100.0
+        prob_final = (0.65 * prob_empirica_t) + (0.35 * prob_modelo_nivel)
+    else:
+        # Índice de paridad (1.0 = idéntico nivel, 0.0 = disparidad total)
+        paridad = 1.0 - abs(prob_rank_j1 - 0.5) * 2.0
+        if "2 Sets" in mercado_tenis:
+            ajuste_paridad = (0.5 - paridad) * 18.0  # Más probable 2 sets si hay favorito claro
+        else:
+            ajuste_paridad = (paridad - 0.5) * 18.0  # Más probable 3/4/5 sets si están parejos
+        prob_final = max(5.0, min(95.0, prob_empirica_t + ajuste_paridad))
+
+    prob_final = round(prob_final, 1)
+    cuota_justa = round(100.0 / prob_final, 2) if prob_final > 0 else 0.0
+    return prob_final, cuota_justa
+
 # --- BLOQUEO DE ACCESO PRIVADO ---
 if "acceso_autorizado" not in st.session_state:
     st.session_state["acceso_autorizado"] = False
@@ -583,6 +636,7 @@ with tab_nba:
         df_nba['Condicion'] = df_nba['MATCHUP'].apply(lambda x: 'Visitante' if '@' in x else 'Local')
 
         prob_ponderada, cuota_ponderada = calcular_prob_hibrida_nba(df_nba, col_activa, linea_eval)
+    ev_nba, kelly_nba = calcular_ev_y_kelly(prob_ponderada, cuota_casa)
 
     with col_sel4:
         st.metric(
@@ -596,7 +650,7 @@ with tab_nba:
         st.metric(
             label="Cuota Ponderada",
             value=f"{cuota_ponderada:.2f}" if cuota_ponderada else "-",
-            delta=f"{dif_cuota:+.2f} vs Casa ({prob_ponderada:.0f}%)" if dif_cuota is not None else f"Prob. pond: {prob_ponderada:.0f}%"
+            delta=f"{dif_cuota:+.2f} vs Casa | EV: {ev_nba:+.1f}% (Kelly: {kelly_nba:.1f}%)" if dif_cuota is not None else f"Prob. pond: {prob_ponderada:.0f}%"
         )
     
     with st.spinner(f"Cargando perfil gráfico de {seleccionado}..."):
@@ -738,16 +792,17 @@ with tab_nba:
             if st.button("Evaluar Probabilidad y Contexto con IA", type="primary"):
                 with st.spinner("Analizando métricas, rival y diferencia de cuotas..."):
                     prompt_eval = (
-                        f"Actúa como analista cuantitativo de baloncesto NBA. Evalúa objetivamente los siguientes datos reales para "
+                        f"Actúa como analista cuantitativo senior de LR Sports Analytics. Audita los siguientes cálculos matemáticos reales para "
                         f"{seleccionado} ({equipo_jug}) en el mercado Over {linea_eval} {mercado_sel} para el partido {partido_hoy}:\n"
                         f"- Cuota Casa de Apuestas: {cuota_casa} (Probabilidad implícita: {f'{100/float(cuota_casa):.1f}%' if isinstance(cuota_casa, (int, float)) and cuota_casa > 0 else 'N/A'})\n"
-                        f"- Probabilidad Ponderada Histórica (50% L10, 30% L20, 20% Temp): {prob_ponderada:.1f}% (Cuota Ponderada: {cuota_ponderada})\n"
+                        f"- Modelo Híbrido (60% Frecuencia + 40% Distribución Normal): {prob_ponderada:.1f}% (Cuota Justa: {cuota_ponderada})\n"
+                        f"- Valor Esperado (EV%): {ev_nba:+.1f}% | Asignación Quarter Kelly (0.25x): {kelly_nba:.2f}% del bankroll\n"
                         f"- Porcentajes por tramo: L5={p_l5}, L10={p_l10}, L20={p_l20}, Temporada={p_temp}\n"
                         f"- Promedio reciente en gráfico: {prom_actual:.1f} | Minutos promedio: {df_plot['MIN'].mean():.1f}\n\n"
-                        f"Estructura tu respuesta en 3 bloques cortos:\n"
-                        f"1. **Probabilidad Estimada Ajustada (%)**: Indica un porcentaje estimado realista justificando si el historial sostiene la cuota actual.\n"
-                        f"2. **Factores a Favor**: 2 puntos concretos basados en los números.\n"
-                        f"3. **Factores de Riesgo / Varianza**: 2 puntos a vigilar (ej. tamaño de muestra, minutos o rival), manteniendo un enfoque estrictamente estadístico."
+                        f"Estructura tu auditoría en 3 bloques cortos usando exactamente las cifras del modelo:\n"
+                        f"1. **Diagnóstico Cuantitativo (EV y Kelly)**: Interpreta si el EV ({ev_nba:+.1f}%) justifica ejecutar el stake Quarter Kelly ({kelly_nba:.2f}%) o si debe descartarse por falta de ventaja.\n"
+                        f"2. **Factores Estadísticos a Favor**: 2 argumentos respaldados por los tramos L5/L10/L20 y volumen de minutos.\n"
+                        f"3. **Riesgos y Varianza a Vigilar**: 2 factores críticos (volatilidad, minutos o contexto del encuentro) que podrían afectar la proyección."
                     )
                     st.info(consultar_ia_segura(prompt_eval))
 
@@ -1054,8 +1109,8 @@ with tab_futbol:
 
             prob_emp_ht = (0.35 * comb_5) + (0.25 * comb_10) + (0.15 * comb_20) + (0.10 * comb_temp) + (0.15 * h2h_5)
             prob_ponderada_ht, cuota_justa_ht, lambda_ht = calcular_prob_poisson_ht(df_loc_ht, df_vis_ht, df_h2h_ht, prob_emp_ht)
-
-            q1, q2, q3, q4 = st.columns(4)
+            
+            q1, q2, q3, q4, q5 = st.columns(5)
             with q1:
                 cuota_casa_final = st.number_input(
                  f"Cuota {casa_ht} Over 1.5 HT (En vivo):" if cuota_ht_vivo else "Cuota Casa Over 1.5 HT (Manual):",
@@ -1063,6 +1118,8 @@ with tab_futbol:
                  value=float(cuota_ht_vivo) if cuota_ht_vivo else 2.50,
                  step=0.05, key=f"cuota_ht_{eq_local_sel}_{eq_visita_sel}"
              )
+                
+                ev_ht, kelly_ht = calcular_ev_y_kelly(prob_ponderada_ht, cuota_casa_final)
 
             with q2:
                 st.metric("Prob. Implícita Casa", f"{100 / cuota_casa_final:.1f}%", delta=f"Cuota: {cuota_casa_final:.2f}")
@@ -1071,6 +1128,13 @@ with tab_futbol:
             with q4:
                 dif_ht = round(cuota_casa_final - cuota_justa_ht, 2) if cuota_justa_ht > 0 else 0
                 st.metric("Cuota Justa Ponderada", f"{cuota_justa_ht:.2f}" if cuota_justa_ht else "-", delta=f"{dif_ht:+.2f} vs Casa")
+            with q5:
+                st.metric(
+                    "Valor EV / Quarter Kelly",
+                    f"{ev_ht:+.1f}% EV",
+                    delta=f"Stake sugerido: {kelly_ht:.2f}%" if ev_ht > 0 else "Sin valor (No operar)",
+                    delta_color="normal" if ev_ht > 0 else "inverse"
+                )
 
             st.markdown("##### 📊 Probabilidad de +1.5 Goles en 1er Tiempo por Tramo")
             df_tramos_ht = pd.DataFrame([
@@ -1129,15 +1193,18 @@ with tab_futbol:
                 with st.spinner("Cruzando tendencias de primer tiempo, H2H y valor de cuota..."):
                     txt_h2h = f"H2H L5={h2h_5:.0f}%, H2H L{len(df_h2h_ht)}={h2h_10:.0f}%" if tiene_h2h else "Sin cruces H2H recientes"
                     prompt_ht = (
-                        f"Actúa como analista cuantitativo de fútbol de LR Sports Analytics. Evalúa objetivamente el partido "
-                        f"{eq_local_sel} vs {eq_visita_sel} ({liga_ht}) para el mercado Over 1.5 Goles en 1ª Mitad. "
-                        f"Datos: Cuota Casa = {cuota_casa_final:.2f} (Prob. implícita {100/cuota_casa_final:.1f}%). "
-                        f"Probabilidad Ponderada (+H2H) = {prob_ponderada_ht:.1f}% (Cuota Justa = {cuota_justa_ht:.2f}). "
-                        f"{eq_local_sel}: L5={l5_loc:.0f}%, L10={l10_loc:.0f}%, L20={l20_loc:.0f}%, Temp={temp_loc:.0f}%. "
-                        f"{eq_visita_sel}: L5={l5_vis:.0f}%, L10={l10_vis:.0f}%, L20={l20_vis:.0f}%, Temp={temp_vis:.0f}%. "
-                        f"Enfrentamientos Directos: {txt_h2h}. "
-                        f"Resume en 3 puntos breves: 1) Probabilidad Estimada Ajustada (%) frente a la cuota de la casa, "
-                        f"2) Factores ofensivos/defensivos y patrón H2H que respaldan la línea, 3) Riesgos o varianza a vigilar."
+                        f"Actúa como analista cuantitativo de fútbol de LR Sports Analytics. Audita objetivamente el cruce "
+                        f"{eq_local_sel} vs {eq_visita_sel} ({liga_ht}) para el mercado Over 1.5 Goles en 1ª Mitad:\n"
+                        f"- Cuota Casa: {cuota_casa_final:.2f} (Prob. implícita: {100/cuota_casa_final:.1f}%)\n"
+                        f"- Modelo Híbrido Poisson (+H2H): {prob_ponderada_ht:.1f}% (Goles esperados 1T λ = {lambda_ht} | Cuota Justa: {cuota_justa_ht:.2f})\n"
+                        f"- Valor Esperado (EV%): {ev_ht:+.1f}% | Asignación Quarter Kelly (0.25x): {kelly_ht:.2f}% del bankroll\n"
+                        f"- {eq_local_sel}: L5={l5_loc:.0f}%, L10={l10_loc:.0f}%, L20={l20_loc:.0f}%, Temp={temp_loc:.0f}%\n"
+                        f"- {eq_visita_sel}: L5={l5_vis:.0f}%, L10={l10_vis:.0f}%, L20={l20_vis:.0f}%, Temp={temp_vis:.0f}%\n"
+                        f"- Enfrentamientos Directos: {txt_h2h}\n\n"
+                        f"Estructura tu auditoría en 3 puntos breves basados en estas métricas exactas:\n"
+                        f"1. **Diagnóstico Poisson, EV y Kelly**: Explica qué indica λ={lambda_ht} goles esperados al descanso frente a la cuota {cuota_casa_final:.2f}, y si el EV ({ev_ht:+.1f}%) respalda aplicar el stake Quarter Kelly ({kelly_ht:.2f}%).\n"
+                        f"2. **Dinámica Ofensiva/Defensiva y H2H**: 2 puntos clave sobre el ritmo de goles tempranos de ambos clubes.\n"
+                        f"3. **Riesgos y Varianza**: 2 factores tácticos o estadísticos que podrían mantener el marcador cerrado en los primeros 45 minutos."
                     )
                     st.info(consultar_ia_segura(prompt_ht))
 
@@ -1412,10 +1479,10 @@ with tab_tenis:
             h2h_t5 = df_h2h_t[col_j1].head(5).mean() * 100 if tiene_h2h_t else c10_t
             h2h_t10 = df_h2h_t[col_j1].head(10).mean() * 100 if tiene_h2h_t else c10_t
 
-            prob_pond_t = (0.35 * c5_t) + (0.25 * c10_t) + (0.15 * c20_t) + (0.10 * ctemp_t) + (0.15 * h2h_t5)
-            cuota_justa_t = round(100 / prob_pond_t, 2) if prob_pond_t > 0 else 0
+            prob_emp_t = (0.35 * c5_t) + (0.25 * c10_t) + (0.15 * c20_t) + (0.10 * ctemp_t) + (0.15 * h2h_t5)
+            prob_pond_t, cuota_justa_t = calcular_prob_hibrida_tenis(prob_emp_t, info_j1.get("rank"), info_j2.get("rank"), mercado_tenis)
 
-            tq1, tq2, tq3, tq4 = st.columns(4)
+            tq1, tq2, tq3, tq4, tq5 = st.columns(5)
             with tq1:
                 val_def_t = 1.85 if es_mkt_ganador else (2.25 if "3 Sets" in mercado_tenis else (3.50 if "5 Sets (Over 4.5)" in mercado_tenis else 1.65))
                 cuota_ten_final = st.number_input(
@@ -1424,13 +1491,23 @@ with tab_tenis:
                     value=float(cuota_ten_vivo) if cuota_ten_vivo else val_def_t,
                     step=0.05, key=f"cuota_t_{jug1_sel}_{jug2_sel}_{mercado_tenis}"
                 )
+
+            ev_t, kelly_t = calcular_ev_y_kelly(prob_pond_t, cuota_ten_final)
+
             with tq2:
                 st.metric("Prob. Implícita Casa", f"{100 / cuota_ten_final:.1f}%", delta=f"Cuota: {cuota_ten_final:.2f}")
             with tq3:
-                st.metric("Prob. Ponderada (+H2H)", f"{prob_pond_t:.1f}%", delta=f"Superficie: {sup_filtro}")
+                st.metric("Prob. Híbrida (+Ranking/H2H)", f"{prob_pond_t:.1f}%", delta=f"Sup: {sup_filtro} | #{info_j1['rank']} vs #{info_j2['rank']}")
             with tq4:
                 dif_t = round(cuota_ten_final - cuota_justa_t, 2) if cuota_justa_t > 0 else 0
-                st.metric("Cuota Justa Ponderada", f"{cuota_justa_t:.2f}" if cuota_justa_t else "-", delta=f"{dif_t:+.2f} vs Casa")
+                st.metric("Cuota Justa Modelo", f"{cuota_justa_t:.2f}" if cuota_justa_t else "-", delta=f"{dif_t:+.2f} vs Casa")
+            with tq5:
+                st.metric(
+                    "Valor EV / Quarter Kelly",
+                    f"{ev_t:+.1f}% EV",
+                    delta=f"Stake sugerido: {kelly_t:.2f}%" if ev_t > 0 else "Sin valor (No operar)",
+                    delta_color="normal" if ev_t > 0 else "inverse"
+                )
 
             st.markdown(f"##### 📊 Frecuencia Estadística ({mercado_tenis}) por Tramo")
             df_tramos_t = pd.DataFrame([
@@ -1484,15 +1561,19 @@ with tab_tenis:
                 with st.spinner("Analizando perfil táctico, superficie, Grand Slams y cuotas..."):
                     txt_h2h_t = f"H2H={h2h_t5:.0f}% ({len(df_h2h_t)} cruces)" if tiene_h2h_t else "Sin cruces H2H previos"
                     prompt_t = (
-                        f"Actúa como analista cuantitativo de tenis de LR Sports Analytics. Evalúa objetivamente el partido "
-                        f"{jug1_sel} vs {jug2_sel} ({circuito_sel}, superficie {sup_filtro}) para el mercado {mercado_tenis}. "
-                        f"Datos: Cuota Casa = {cuota_ten_final:.2f} (Prob. implícita {100/cuota_ten_final:.1f}%). "
-                        f"Probabilidad Ponderada (+H2H) = {prob_pond_t:.1f}% (Cuota Justa = {cuota_justa_t:.2f}). "
-                        f"{jug1_sel}: L5={t5_1:.0f}%, L10={t10_1:.0f}%, L20={t20_1:.0f}%, Total={ttemp_1:.0f}%. "
-                        f"{jug2_sel}: L5={t5_2:.0f}%, L10={t10_2:.0f}%, L20={t20_2:.0f}%, Total={ttemp_2:.0f}%. "
-                        f"Enfrentamientos Directos: {txt_h2h_t}. "
-                        f"Resume en 3 puntos breves: 1) Probabilidad Estimada Ajustada (%) frente a la cuota publicada, "
-                        f"2) Factores tácticos, de superficie y formato (3 o 5 sets) que respaldan el escenario, 3) Riesgos o varianza."
+                        f"Actúa como analista cuantitativo de tenis de LR Sports Analytics. Audita objetivamente el cruce "
+                        f"#{info_j1['rank']} {jug1_sel} vs #{info_j2['rank']} {jug2_sel} ({circuito_sel}, superficie {sup_filtro}) "
+                        f"para el mercado {mercado_tenis}:\n"
+                        f"- Cuota Casa: {cuota_ten_final:.2f} (Prob. implícita: {100/cuota_ten_final:.1f}%)\n"
+                        f"- Modelo Híbrido (+Ranking Logístico/H2H): {prob_pond_t:.1f}% (Cuota Justa: {cuota_justa_t:.2f})\n"
+                        f"- Valor Esperado (EV%): {ev_t:+.1f}% | Asignación Quarter Kelly (0.25x): {kelly_t:.2f}% del bankroll\n"
+                        f"- {jug1_sel} (#{info_j1['rank']}): L5={t5_1:.0f}%, L10={t10_1:.0f}%, L20={t20_1:.0f}%, Total={ttemp_1:.0f}%\n"
+                        f"- {jug2_sel} (#{info_j2['rank']}): L5={t5_2:.0f}%, L10={t10_2:.0f}%, L20={t20_2:.0f}%, Total={ttemp_2:.0f}%\n"
+                        f"- Enfrentamientos Directos: {txt_h2h_t}\n\n"
+                        f"Estructura tu auditoría en 3 puntos breves basados en estas cifras exactas:\n"
+                        f"1. **Diagnóstico Cuantitativo (Ranking, EV y Kelly)**: Explica si el EV ({ev_t:+.1f}%) y la brecha de ranking (#{info_j1['rank']} vs #{info_j2['rank']}) justifican aplicar el stake Quarter Kelly ({kelly_t:.2f}%) frente a la cuota {cuota_ten_final:.2f}.\n"
+                        f"2. **Factores Tácticos, Superficie y Formato (3 o 5 sets)**: 2 argumentos clave sobre el ritmo de juego en {sup_filtro} y la duración esperada (incluyendo escenarios de 5 sets en Grand Slam).\n"
+                        f"3. **Riesgos y Varianza**: 2 factores críticos (estado físico, historial H2H o volatilidad en sets) que podrían alterar la proyección."
                     )
                     st.info(consultar_ia_segura(prompt_t))
 

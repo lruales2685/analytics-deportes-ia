@@ -266,6 +266,45 @@ def calcular_prob_hibrida_nba(df_nba, col_activa, linea_eval, es_local=None):
 
     return prob_final, cuota_justa
 
+def calcular_prob_poisson_ht(df_loc, df_vis, df_h2h, prob_empirica_ht):
+    import math
+    import pandas as pd
+
+    def lambda_equipo(df, cond_objetivo):
+        if df.empty or "Goles_1T" not in df.columns:
+            return 0.0
+        s = pd.to_numeric(df["Goles_1T"], errors="coerce").dropna()
+        if s.empty:
+            return 0.0
+        lam_base = (0.45 * s.head(5).mean()) + (0.30 * s.head(10).mean()) + (0.15 * s.head(20).mean()) + (0.10 * s.mean())
+        if "Condicion" in df.columns:
+            s_cond = pd.to_numeric(df[df["Condicion"] == cond_objetivo]["Goles_1T"], errors="coerce").dropna()
+            if len(s_cond) >= 3:
+                lam_base = (0.85 * lam_base) + (0.15 * s_cond.head(10).mean())
+        return lam_base
+
+    lam_loc = lambda_equipo(df_loc, "Local")
+    lam_vis = lambda_equipo(df_vis, "Visitante")
+    lambda_partido = (lam_loc + lam_vis) / 2.0
+
+    # Ajuste del 15% si existe historial directo (H2H)
+    if df_h2h is not None and not df_h2h.empty and "Goles_1T" in df_h2h.columns:
+        s_h2h = pd.to_numeric(df_h2h["Goles_1T"], errors="coerce").dropna()
+        if not s_h2h.empty:
+            lambda_partido = (0.85 * lambda_partido) + (0.15 * s_h2h.head(5).mean())
+
+    # Fórmula exacta de Poisson para P(X >= 2): 1 - e^(-lambda) * (1 + lambda)
+    if lambda_partido > 0:
+        prob_poisson = (1.0 - math.exp(-lambda_partido) * (1.0 + lambda_partido)) * 100.0
+    else:
+        prob_poisson = prob_empirica_ht
+
+    # Modelo Híbrido: 55% Poisson + 45% Frecuencia Empírica Ponderada
+    prob_final = round((0.55 * prob_poisson) + (0.45 * prob_empirica_ht), 1)
+    cuota_justa = round(100.0 / prob_final, 2) if prob_final > 0 else 0.0
+
+    return prob_final, cuota_justa, round(lambda_partido, 2)
+
 # --- BLOQUEO DE ACCESO PRIVADO ---
 if "acceso_autorizado" not in st.session_state:
     st.session_state["acceso_autorizado"] = False
@@ -1013,8 +1052,8 @@ with tab_futbol:
             h2h_5 = df_h2h_ht["Over_15_HT"].head(5).mean() * 100 if tiene_h2h else comb_10
             h2h_10 = df_h2h_ht["Over_15_HT"].head(10).mean() * 100 if tiene_h2h else comb_10
 
-            prob_ponderada_ht = (0.35 * comb_5) + (0.25 * comb_10) + (0.15 * comb_20) + (0.10 * comb_temp) + (0.15 * h2h_5)
-            cuota_justa_ht = round(100 / prob_ponderada_ht, 2) if prob_ponderada_ht > 0 else 0
+            prob_emp_ht = (0.35 * comb_5) + (0.25 * comb_10) + (0.15 * comb_20) + (0.10 * comb_temp) + (0.15 * h2h_5)
+            prob_ponderada_ht, cuota_justa_ht, lambda_ht = calcular_prob_poisson_ht(df_loc_ht, df_vis_ht, df_h2h_ht, prob_emp_ht)
 
             q1, q2, q3, q4 = st.columns(4)
             with q1:
@@ -1028,7 +1067,7 @@ with tab_futbol:
             with q2:
                 st.metric("Prob. Implícita Casa", f"{100 / cuota_casa_final:.1f}%", delta=f"Cuota: {cuota_casa_final:.2f}")
             with q3:
-                st.metric("Prob. Ponderada (+H2H)", f"{prob_ponderada_ht:.1f}%", delta="L5/L10/L20/Temp + 15% H2H")
+                st.metric("Prob. Híbrida Poisson (+H2H)", f"{prob_ponderada_ht:.1f}%", delta=f"λ={lambda_ht} goles 1T + H2H")
             with q4:
                 dif_ht = round(cuota_casa_final - cuota_justa_ht, 2) if cuota_justa_ht > 0 else 0
                 st.metric("Cuota Justa Ponderada", f"{cuota_justa_ht:.2f}" if cuota_justa_ht else "-", delta=f"{dif_ht:+.2f} vs Casa")

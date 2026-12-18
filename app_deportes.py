@@ -224,6 +224,46 @@ def generar_pdf_reporte_lr(titulo_reporte, subtitulo, df_tabla, texto_ia=""):
 
     return bytes(pdf.output())
 
+def calcular_prob_hibrida_nba(df_nba, col_activa, linea_eval, es_local=None):
+    from scipy.stats import norm
+    import pandas as pd
+
+    if df_nba.empty or col_activa not in df_nba.columns:
+        return 0.0, None
+
+    serie = pd.to_numeric(df_nba[col_activa], errors="coerce").dropna()
+    if serie.empty:
+        return 0.0, None
+
+    # 1. Frecuencia Empírica Ponderada (50% L10 + 30% L20 + 20% Temporada)
+    p10 = (serie.head(10) > linea_eval).mean() * 100
+    p20 = (serie.head(20) > linea_eval).mean() * 100
+    ptemp = (serie > linea_eval).mean() * 100
+    prob_empirica = (0.50 * p10) + (0.30 * p20) + (0.20 * ptemp)
+
+    # Ajuste opcional por condición Local / Visitante (10% de peso)
+    if es_local is not None and "Condicion" in df_nba.columns:
+        cond_str = "Local" if es_local else "Visitante"
+        serie_cond = pd.to_numeric(df_nba[df_nba["Condicion"] == cond_str][col_activa], errors="coerce").dropna()
+        if len(serie_cond) >= 5:
+            p_cond = (serie_cond.head(15) > linea_eval).mean() * 100
+            prob_empirica = (0.90 * prob_empirica) + (0.10 * p_cond)
+
+    # 2. Probabilidad Paramétrica (Distribución Normal con Media y Volatilidad Ponderadas)
+    media_pond = (0.50 * serie.head(10).mean()) + (0.30 * serie.head(20).mean()) + (0.20 * serie.mean())
+    std_pond = serie.head(20).std()
+
+    if pd.notna(std_pond) and std_pond > 0:
+        prob_normal = (1 - norm.cdf(linea_eval, loc=media_pond, scale=std_pond)) * 100
+    else:
+        prob_normal = prob_empirica
+
+    # 3. Combinación Híbrida (60% Empírica + 40% Normal)
+    prob_final = round((0.60 * prob_empirica) + (0.40 * prob_normal), 1)
+    cuota_justa = round(100 / prob_final, 2) if prob_final > 0 else None
+
+    return prob_final, cuota_justa
+
 # --- BLOQUEO DE ACCESO PRIVADO ---
 if "acceso_autorizado" not in st.session_state:
     st.session_state["acceso_autorizado"] = False
@@ -501,13 +541,7 @@ with tab_nba:
         df_nba['Rival'] = df_nba['MATCHUP'].apply(lambda x: x.split()[-1])
         df_nba['Condicion'] = df_nba['MATCHUP'].apply(lambda x: 'Visitante' if '@' in x else 'Local')
 
-        p10 = (df_nba[col_activa].head(10) > linea_eval).mean() * 100
-        p20 = (df_nba[col_activa].head(20) > linea_eval).mean() * 100
-        ptemp = (df_nba[col_activa] > linea_eval).mean() * 100
-
-        prob_ponderada = (0.50 * p10) + (0.30 * p20) + (0.20 * ptemp)
-        if prob_ponderada > 0:
-            cuota_ponderada = round(100 / prob_ponderada, 2)
+        prob_ponderada, cuota_ponderada = calcular_prob_hibrida_nba(df_nba, col_activa, linea_eval)
 
     with col_sel4:
         st.metric(
@@ -1890,9 +1924,8 @@ with tab_vivo:
 
                                         p5 = (df_g[c_esp].head(5) > linea_ref).mean() * 100
                                         p10 = (ult_10 > linea_ref).mean() * 100
-                                        pt = (df_g[c_esp] > linea_ref).mean() * 100
-                                        prob_p = (0.50 * p5) + (0.30 * p10) + (0.20 * pt)
-                                        cuota_j = round(100 / prob_p, 2) if prob_p > 0 else 0
+                                        prob_p, cuota_j = calcular_prob_hibrida_nba(df_g, c_esp, linea_ref)
+                                        cuota_j = cuota_j or 0
 
                                         vals_ord = sorted(ult_10.tolist())
                                         idx_80 = max(0, len(vals_ord) - 8)
@@ -2132,7 +2165,8 @@ with tab_parlay:
                                 cuo = round(min(2.15, max(1.68, 1.0 / max(0.46, min(0.60, p_base)))), 2)
                                 casa = "Mercado Proyectado"
 
-                            prob_p = ((df_g[col_c].head(5) > lin).mean() * 50) + ((u10 > lin).mean() * 30) + ((df_g[col_c] > lin).mean() * 20)
+                                prob_p, _ = calcular_prob_hibrida_nba(df_g, col_c, lin)
+
                             if prob_p >= 60.0 and cuo >= 1.25:
                                 res.append({
                                     "Evento / Partido": atl.get("equipo_corto", "NBA"),

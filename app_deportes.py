@@ -225,7 +225,7 @@ def generar_pdf_reporte_lr(titulo_reporte, subtitulo, df_tabla, texto_ia=""):
     return bytes(pdf.output())
 
 def calcular_prob_hibrida_nba(df_nba, col_activa, linea_eval, es_local=None):
-    from scipy.stats import norm
+    import math
     import pandas as pd
 
     if df_nba.empty or col_activa not in df_nba.columns:
@@ -249,12 +249,14 @@ def calcular_prob_hibrida_nba(df_nba, col_activa, linea_eval, es_local=None):
             p_cond = (serie_cond.head(15) > linea_eval).mean() * 100
             prob_empirica = (0.90 * prob_empirica) + (0.10 * p_cond)
 
-    # 2. Probabilidad Paramétrica (Distribución Normal con Media y Volatilidad Ponderadas)
+    # 2. Probabilidad Paramétrica (Distribución Normal exacta con librería nativa math)
     media_pond = (0.50 * serie.head(10).mean()) + (0.30 * serie.head(20).mean()) + (0.20 * serie.mean())
     std_pond = serie.head(20).std()
 
     if pd.notna(std_pond) and std_pond > 0:
-        prob_normal = (1 - norm.cdf(linea_eval, loc=media_pond, scale=std_pond)) * 100
+        z = (linea_eval - media_pond) / (std_pond * math.sqrt(2.0))
+        cdf = 0.5 * (1.0 + math.erf(z))
+        prob_normal = (1.0 - cdf) * 100
     else:
         prob_normal = prob_empirica
 

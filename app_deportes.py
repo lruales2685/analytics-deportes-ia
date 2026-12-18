@@ -2589,11 +2589,12 @@ with tab_parlay:
 
 with tab_bitacora:
     import plotly.graph_objects as go
+    import pandas as pd
 
     st.subheader("📊 Bitácora de Auditoría & Backtesting (LR Sports Analytics)")
-    st.caption("Registra tus picks, actualiza resultados ('Ganada', 'Perdida', 'Nula') para recalcular el Yield y exporta tu historial a CSV/Excel.")
+    st.caption("Filtra por deporte o fechas, actualiza resultados ('Ganada', 'Perdida', 'Nula') para auditar tu Yield real y exporta tu historial a CSV/Excel.")
 
-    # Subir respaldo CSV previo (ideal para mantener persistencia en Streamlit Cloud)
+    # Subir respaldo CSV previo
     with st.expander("📂 Importar / Restaurar Historial desde CSV", expanded=False):
         archivo_subido = st.file_uploader("Selecciona tu archivo CSV de respaldo:", type=["csv"], key="upload_bitacora")
         if archivo_subido is not None:
@@ -2610,9 +2611,32 @@ with tab_bitacora:
     if df_bit.empty:
         st.info("Aún no tienes picks registrados en tu bitácora. Usa el botón '💾 Registrar Pick en Bitácora' desde NBA, Fútbol o Tenis para comenzar tu auditoría.")
     else:
-        st.markdown("##### ✏️ Editor Interactivo de Resultados (Cambia 'Estado' y pulsa Guardar)")
+        # --- BARRA DE FILTROS POR DEPORTE Y FECHAS ---
+        df_bit["Fecha_dt"] = pd.to_datetime(df_bit["Fecha"], errors="coerce").dt.date
+        fechas_validas = df_bit["Fecha_dt"].dropna()
+        f_min_global = fechas_validas.min() if not fechas_validas.empty else pd.Timestamp.today().date()
+        f_max_global = fechas_validas.max() if not fechas_validas.empty else pd.Timestamp.today().date()
+
+        deportes_disp = ["Todos"] + sorted([str(d) for d in df_bit["Deporte"].dropna().unique() if str(d).strip() != ""])
+
+        fc1, fc2, fc3 = st.columns([1.2, 1, 1])
+        with fc1:
+            dep_filtro = st.selectbox("Filtrar por Deporte:", deportes_disp, key="filtro_dep_bitacora")
+        with fc2:
+            fecha_desde = st.date_input("Desde fecha:", value=f_min_global, min_value=f_min_global, max_value=f_max_global, key="f_desde_bit")
+        with fc3:
+            fecha_hasta = st.date_input("Hasta fecha:", value=f_max_global, min_value=f_min_global, max_value=f_max_global, key="f_hasta_bit")
+
+        # Aplicar filtros manteniendo el índice original para sincronizar ediciones
+        mask = (df_bit["Fecha_dt"] >= fecha_desde) & (df_bit["Fecha_dt"] <= fecha_hasta)
+        if dep_filtro != "Todos":
+            mask = mask & (df_bit["Deporte"].astype(str) == dep_filtro)
+
+        df_filtrado_vista = df_bit.loc[mask].drop(columns=["Fecha_dt"]).copy()
+
+        st.markdown(f"##### ✏️ Editor Interactivo de Resultados ({len(df_filtrado_vista)} registros en vista)")
         df_editado = st.data_editor(
-            df_bit,
+            df_filtrado_vista,
             num_rows="dynamic",
             use_container_width=True,
             hide_index=True,
@@ -2632,6 +2656,7 @@ with tab_bitacora:
         )
 
         if st.button("🔄 Guardar Cambios y Recalcular Rentabilidad", type="primary", key="btn_recalc_bitacora"):
+            # Recalcular Profit_U en las filas editadas
             for idx, fila in df_editado.iterrows():
                 est = str(fila["Estado"])
                 stk = float(fila["Stake_Kelly"]) if pd.notna(fila["Stake_Kelly"]) else 1.0
@@ -2642,11 +2667,16 @@ with tab_bitacora:
                     df_editado.at[idx, "Profit_U"] = round(-stk, 2)
                 else:
                     df_editado.at[idx, "Profit_U"] = 0.0
-            df_editado.to_csv(ARCHIVO_BITACORA, index=False)
+
+            # Reconstruir base completa sin perder registros ocultos por el filtro
+            df_no_filtrados = df_bit.loc[~mask].drop(columns=["Fecha_dt"]).copy()
+            df_guardado_total = pd.concat([df_editado, df_no_filtrados], ignore_index=True)
+            df_guardado_total = df_guardado_total.sort_values(by="Fecha", ascending=False).reset_index(drop=True)
+            df_guardado_total.to_csv(ARCHIVO_BITACORA, index=False)
             st.success("Bitácora actualizada y métricas recalculadas.")
             st.rerun()
 
-        # Cálculo de KPIs de Backtesting sobre picks cerrados
+        # Cálculo de KPIs sobre la vista filtrada
         df_cerrados = df_editado[df_editado["Estado"].isin(["Ganada", "Perdida"])].copy()
         total_cerrados = len(df_cerrados)
         ganadas = len(df_cerrados[df_cerrados["Estado"] == "Ganada"])
@@ -2656,13 +2686,33 @@ with tab_bitacora:
         yield_pct = (profit_neto / unidades_jugadas * 100.0) if unidades_jugadas > 0 else 0.0
 
         k1, k2, k3, k4 = st.columns(4)
-        k1.metric("Picks Auditados", f"{total_cerrados}", delta=f"{len(df_editado)} totales en bitácora")
+        k1.metric("Picks Auditados (Filtro)", f"{total_cerrados}", delta=f"{len(df_editado)} en esta vista")
         k2.metric("Tasa de Acierto (Hit Rate)", f"{hit_rate:.1f}%", delta=f"{ganadas} ganadas / {total_cerrados - ganadas} perdidas")
         k3.metric("Beneficio Neto (Unidades)", f"{profit_neto:+.2f} U", delta=f"Arriesgado: {unidades_jugadas:.2f} U")
-        k4.metric("Yield / ROI Real", f"{yield_pct:+.1f}%", delta="Rentabilidad sobre capital", delta_color="normal" if yield_pct >= 0 else "inverse")
+        k4.metric("Yield / ROI Real", f"{yield_pct:+.1f}%", delta=f"Deporte: {dep_filtro}", delta_color="normal" if yield_pct >= 0 else "inverse")
 
-        # Gráfico de Curva de Capital (Equity Curve)
+        # Desglose comparativo por deporte (cuando hay picks cerrados)
         if total_cerrados > 0:
+            resumen_dep = []
+            for dep_n, grp in df_cerrados.groupby("Deporte"):
+                g_cnt = len(grp[grp["Estado"] == "Ganada"])
+                t_cnt = len(grp)
+                stk_sum = grp["Stake_Kelly"].sum()
+                prof_sum = grp["Profit_U"].sum()
+                yld = (prof_sum / stk_sum * 100.0) if stk_sum > 0 else 0.0
+                resumen_dep.append({
+                    "Deporte": dep_n,
+                    "Picks Cerrados": t_cnt,
+                    "Ganados": g_cnt,
+                    "Hit Rate (%)": f"{(g_cnt / t_cnt * 100.0):.1f}%",
+                    "Unidades Arriesgadas": round(stk_sum, 2),
+                    "Profit Neto (U)": f"{prof_sum:+.2f} U",
+                    "Yield (%)": f"{yld:+.1f}%"
+                })
+            st.markdown("##### 🏆 Rendimiento Desglosado por Deporte")
+            st.dataframe(pd.DataFrame(resumen_dep), use_container_width=True, hide_index=True)
+
+            # Gráfico de Curva de Capital (Equity Curve)
             df_curva = df_cerrados.iloc[::-1].reset_index(drop=True)
             df_curva["Acumulado_U"] = df_curva["Profit_U"].cumsum()
             df_curva["Operacion"] = [f"#{i+1} ({r['Deporte']})" for i, r in df_curva.iterrows()]
@@ -2679,7 +2729,7 @@ with tab_bitacora:
             ))
             fig_eq.add_hline(y=0, line_dash="dash", line_color="white", line_width=1)
             fig_eq.update_layout(
-                title="📈 Curva de Crecimiento de Capital (Unidades Acumuladas)",
+                title=f"📈 Curva de Crecimiento de Capital — {dep_filtro} ({fecha_desde} a {fecha_hasta})",
                 template="plotly_dark",
                 paper_bgcolor="rgba(0,0,0,0)",
                 plot_bgcolor="rgba(0,0,0,0)",
@@ -2689,8 +2739,9 @@ with tab_bitacora:
             )
             st.plotly_chart(fig_eq, use_container_width=True)
 
-        # Botón de descarga directa en CSV compatible con Excel
-        csv_export = df_editado.to_csv(index=False).encode("utf-8-sig")
+        # Botón de descarga directa en CSV compatible con Excel (exporta la base completa)
+        df_export_clean = df_bit.drop(columns=["Fecha_dt"], errors="ignore")
+        csv_export = df_export_clean.to_csv(index=False).encode("utf-8-sig")
         st.download_button(
             label="📥 Descargar Bitácora Completa en CSV / Excel",
             data=csv_export,
@@ -2698,4 +2749,3 @@ with tab_bitacora:
             mime="text/csv",
             key="btn_descargar_bitacora_csv"
         )
-

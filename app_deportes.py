@@ -2167,7 +2167,7 @@ with tab_parlay:
                                 cuo = round(min(2.15, max(1.68, 1.0 / max(0.46, min(0.60, p_base)))), 2)
                                 casa = "Mercado Proyectado"
 
-                                prob_p, _ = calcular_prob_hibrida_nba(df_g, col_c, lin)
+                            prob_p, _ = calcular_prob_hibrida_nba(df_g, col_c, lin)
 
                             if prob_p >= 60.0 and cuo >= 1.25:
                                 res.append({

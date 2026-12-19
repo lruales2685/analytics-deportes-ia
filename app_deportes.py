@@ -424,17 +424,19 @@ def consultar_ia_segura(prompt):
 
 ODDS_API_KEY = "52cc47e78d8f68163f8d39ff3ada008d"
 
-@st.cache_data(ttl=1800)
+@st.cache_data(ttl=7200)
 def obtener_cuotas_vivo(deporte_key, api_key, mercados="h2h,totals"):
     import requests
     dominio_odds = "api." + "the-odds-api.com"
     url = f"https://{dominio_odds}/v4/sports/{deporte_key}/odds/"
+    regiones_usar = "eu" if str(deporte_key).startswith("soccer_") else "us"
     parametros = {
         "apiKey": api_key,
-        "regions": "us,eu",
+        "regions": regiones_usar,
         "markets": mercados,
         "oddsFormat": "decimal"
     }
+
     try:
         resp = requests.get(url, params=parametros, timeout=15)
         if resp.status_code == 200:
@@ -446,14 +448,14 @@ def obtener_cuotas_vivo(deporte_key, api_key, mercados="h2h,totals"):
 def obtener_props_evento_cache(event_id, mercado_codigo, api_key):
     return obtener_todos_props_evento_cache(event_id, api_key)
 
-@st.cache_data(ttl=900)
+@st.cache_data(ttl=7200)
 def _fetch_props_raw(event_id, markets_str, api_key):
     import requests
     dom_odds = "api." + "the-odds-api.com"
     url = f"https://{dom_odds}/v4/sports/basketball_nba/events/{event_id}/odds"
     params = {
         "apiKey": api_key,
-        "regions": "us,eu",
+        "regions": "us",
         "markets": markets_str,
         "oddsFormat": "decimal"
     }
@@ -513,6 +515,10 @@ def buscar_linea_real_jugador(nombre_jugador, mercado_codigo, equipo_jugador="")
         )
 
         for ev in eventos_ordenados:
+            home_n = norm(ev.get("home_team", ""))
+            away_n = norm(ev.get("away_team", ""))
+            if palabra_eq and len(palabra_eq) > 3 and (palabra_eq not in home_n and palabra_eq not in away_n):
+                continue
             partido_txt = f"{ev.get('away_team', '')} @ {ev.get('home_team', '')}"
             datos_p = obtener_todos_props_evento_cache(ev["id"], api_key, mercado_codigo)
             for bm in datos_p.get("bookmakers", []):

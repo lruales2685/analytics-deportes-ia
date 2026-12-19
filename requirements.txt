@@ -6,3 +6,4 @@ requests
 openpyxl
 plotly
 fpdf2
+scikit-learn

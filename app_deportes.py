@@ -395,6 +395,80 @@ def guardar_pick_bitacora(deporte, evento, seleccion, cuota, prob_modelo, ev_pct
     df_b = pd.concat([nueva_fila, df_b], ignore_index=True)
     df_b.to_csv(ARCHIVO_BITACORA, index=False)
 
+def ejecutar_ml_nba_jugador(df_nba_desc, col_stat, linea_eval, es_local_hoy=1):
+    import pandas as pd
+    import numpy as np
+    try:
+        from sklearn.ensemble import GradientBoostingClassifier
+        from sklearn.model_selection import cross_val_score
+    except Exception:
+        return None
+
+    if df_nba_desc is None or len(df_nba_desc) < 16 or col_stat not in df_nba_desc.columns:
+        return None
+
+    # Orden cronológico ascendente (del más antiguo al más reciente)
+    df_c = df_nba_desc.iloc[::-1].reset_index(drop=True).copy()
+
+    # Ingeniería de Características sin fuga de datos (.shift(1))
+    df_c["STAT_L5"] = df_c[col_stat].rolling(5).mean().shift(1)
+    df_c["STAT_L10"] = df_c[col_stat].rolling(10).mean().shift(1)
+    df_c["STAT_STD_L10"] = df_c[col_stat].rolling(10).std().shift(1)
+    df_c["MIN_L5"] = df_c["MIN"].rolling(5).mean().shift(1)
+    df_c["FGA_L5"] = df_c["FGA"].rolling(5).mean().shift(1)
+    df_c["Es_Local"] = (df_c["Condicion"] == "Local").astype(int)
+
+    df_c["Target"] = (df_c[col_stat] > float(linea_eval)).astype(int)
+    df_ml = df_c.dropna(subset=["STAT_L10", "STAT_STD_L10"]).copy()
+
+    if len(df_ml) < 10 or df_ml["Target"].nunique() < 2:
+        return None
+
+    features = ["STAT_L5", "STAT_L10", "STAT_STD_L10", "MIN_L5", "FGA_L5", "Es_Local"]
+    X = df_ml[features]
+    y = df_ml["Target"]
+
+    modelo = GradientBoostingClassifier(n_estimators=80, learning_rate=0.05, max_depth=3, random_state=42)
+
+    # Validación cruzada rápida (3 pliegues) si hay muestra suficiente
+    cv_acc = None
+    if y.value_counts().min() >= 3:
+        scores = cross_val_score(modelo, X, y, cv=3, scoring="accuracy")
+        cv_acc = round(scores.mean() * 100, 1)
+
+    modelo.fit(X, y)
+
+    # Estado actual del jugador para el partido de hoy
+    estado_hoy = pd.DataFrame([{
+        "STAT_L5": df_c[col_stat].tail(5).mean(),
+        "STAT_L10": df_c[col_stat].tail(10).mean(),
+        "STAT_STD_L10": df_c[col_stat].tail(10).std(),
+        "MIN_L5": df_c["MIN"].tail(5).mean(),
+        "FGA_L5": df_c["FGA"].tail(5).mean(),
+        "Es_Local": int(es_local_hoy)
+    }])
+
+    prob_ml = round(float(modelo.predict_proba(estado_hoy)[0][1]) * 100, 1)
+    nombres_legibles = {
+        "STAT_L5": f"Media L5 ({col_stat})",
+        "STAT_L10": f"Media L10 ({col_stat})",
+        "STAT_STD_L10": "Volatilidad (Std L10)",
+        "MIN_L5": "Minutos Prom. L5",
+        "FGA_L5": "Tiros Intentados L5",
+        "Es_Local": "Localía"
+    }
+    importancias = sorted(
+        [(nombres_legibles[f], round(imp * 100, 1)) for f, imp in zip(features, modelo.feature_importances_)],
+        key=lambda x: x[1],
+        reverse=True
+    )
+    return {
+        "prob_ml": prob_ml,
+        "cv_acc": cv_acc,
+        "importancias": importancias,
+        "muestras": len(df_ml)
+    }
+
 # --- BLOQUEO DE ACCESO PRIVADO ---
 if "acceso_autorizado" not in st.session_state:
     st.session_state["acceso_autorizado"] = False
@@ -831,6 +905,35 @@ with tab_nba:
             t3.metric("L5", p_l5)
             t4.metric("L10", p_l10)
             t5.metric("L20", p_l20)
+
+            # 5B. PREDICCIÓN MACHINE LEARNING (GRADIENT BOOSTING EN VIVO)
+            es_loc_def = 0 if (partido_hoy and str(partido_hoy).startswith(equipo_jug.split()[-1])) else 1
+            res_ml = ejecutar_ml_nba_jugador(df_nba, col_activa, linea_eval, es_loc_def)
+            if res_ml:
+                st.markdown("##### 🧠 Motor Predictivo Machine Learning (Gradient Boosting)")
+                prob_consenso_nba = round((0.60 * prob_ponderada) + (0.40 * res_ml["prob_ml"]), 1)
+                cuota_consenso_nba = round(100.0 / prob_consenso_nba, 2) if prob_consenso_nba > 0 else 0.0
+                ev_consenso, kelly_consenso = calcular_ev_y_kelly(prob_consenso_nba, float(cuota_casa) if cuota_casa else 1.90)
+
+                m1, m2, m3, m4 = st.columns(4)
+                m1.metric(
+                    "Prob. Gradient Boosting",
+                    f"{res_ml['prob_ml']:.1f}%",
+                    delta=f"Val. Cruzada: {res_ml['cv_acc']}%" if res_ml["cv_acc"] else f"{res_ml['muestras']} partidos"
+                )
+                m2.metric(
+                    "Consenso IA (60% Est + 40% ML)",
+                    f"{prob_consenso_nba:.1f}%",
+                    delta=f"Cuota Justa: {cuota_consenso_nba:.2f}"
+                )
+                m3.metric(
+                    "EV / Kelly Consenso",
+                    f"{ev_consenso:+.1f}% EV",
+                    delta=f"Stake: {kelly_consenso:.2f}%" if ev_consenso > 0 else "Sin ventaja",
+                    delta_color="normal" if ev_consenso > 0 else "inverse"
+                )
+                top_feat, top_pct = res_ml["importancias"][0]
+                m4.metric("Factor Principal (ML)", top_feat, delta=f"Peso del árbol: {top_pct:.1f}%")
 
             # 6. TABLA DETALLADA DESPLEGABLE (Pestaña "Tabla" de la imagen)
             with st.expander("📋 Ver Tabla Detallada de Partidos"):
